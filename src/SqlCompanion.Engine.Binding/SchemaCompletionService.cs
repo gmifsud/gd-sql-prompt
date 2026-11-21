@@ -1,0 +1,231 @@
+using System.Collections.Immutable;
+using SqlCompanion.Engine.Metadata;
+using SqlCompanion.Engine.Syntax;
+
+namespace SqlCompanion.Engine.Binding;
+
+/// <summary>The catalogue snapshot for a document's connection, if one is known and loaded (never blocks).</summary>
+public interface ICatalogueSource
+{
+    CatalogueSnapshot? GetCatalogue(string documentUri);
+}
+
+/// <summary>
+/// Schema-aware completion (CMP-002 objects, CMP-003 columns): the completion context resolver supplies the clause
+/// and the table sources in scope; the document's catalogue snapshot supplies names and columns. Without a
+/// catalogue it is exactly <see cref="KeywordCompletionService"/>.
+/// </summary>
+/// <remarks>
+/// <list type="bullet">
+/// <item>After <c>x.</c>: the columns of the source exposed as <c>x</c> (alias or table name), else the objects of schema
+/// <c>x</c>, else the columns of the object <c>x</c>. Keywords are not offered after a dot.</item>
+/// <item>Where a table is expected (<c>FROM</c>, <c>JOIN</c>, DML targets): schemas, plus tables, views, table-valued
+/// functions and synonyms — one-part names for the default schema and <c>dbo</c>, two-part names elsewhere.</item>
+/// <item>After <c>EXEC</c>: procedures.</item>
+/// <item>Elsewhere in a query: the columns of every source in scope, and the source names themselves.</item>
+/// </list>
+/// Names that are not regular identifiers are bracketed (<c>[Order]</c>, <c>[Order Details]</c>). Derived tables and
+/// table variables have no catalogue columns yet (the scope-graph binder adds them).
+/// </remarks>
+public sealed class SchemaCompletionService(ICatalogueSource catalogues) : ICompletionService
+{
+    private readonly KeywordCompletionService _keywords = new();
+
+    public async ValueTask<CompletionResult> GetCompletionsAsync(DocumentSnapshot document, int position, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        var baseline = await _keywords.GetCompletionsAsync(document, position, cancellationToken).ConfigureAwait(false);
+        var catalogue = catalogues.GetCatalogue(document.Uri);
+        if (catalogue is null || baseline.Items.IsEmpty)
+        {
+            return baseline; // no connection yet, or inside a literal or comment (the keyword list is otherwise never empty)
+        }
+
+        var tree = SyntaxTree.Parse(document.Text);
+        var incomplete = catalogue.Completeness != CatalogueCompleteness.Complete;
+        var qualifier = QualifierBefore(tree, position);
+        if (qualifier is not null)
+        {
+            return new CompletionResult(Qualified(catalogue, CompletionContextResolver.Resolve(tree, position), qualifier, position), incomplete);
+        }
+
+        var items = new List<CompletionItem>();
+        var context = CompletionContextResolver.Resolve(tree, position);
+        if (IsAfterExec(tree, position))
+        {
+            items.AddRange(Objects(catalogue, o => o.Kind == DbObjectKind.Procedure));
+        }
+        else if (context.Clause == CompletionClause.TableReference)
+        {
+            items.AddRange(catalogue.Schemas.Select(s => new CompletionItem(Quote(s), CompletionItemKind.Schema, "schema")));
+            items.AddRange(Objects(catalogue, IsRowSource));
+        }
+        else if (context.Clause is not (CompletionClause.None or CompletionClause.Values))
+        {
+            foreach (var source in context.Sources)
+            {
+                items.Add(new CompletionItem(Quote(source.ExposedName), CompletionItemKind.Table, source.Descriptor));
+                if (Lookup(catalogue, source.Descriptor) is { } table)
+                {
+                    items.AddRange(table.Columns.Select(c => Column(c, source.ExposedName)));
+                }
+            }
+        }
+
+        return new CompletionResult([.. items, .. baseline.Items], incomplete);
+    }
+
+    private static ImmutableArray<CompletionItem> Qualified(CatalogueSnapshot catalogue, CompletionContext context, IReadOnlyList<string> qualifier, int position)
+    {
+        var last = qualifier[^1];
+        if (qualifier.Count == 1)
+        {
+            var tablePosition = context.Clause == CompletionClause.TableReference;
+            var schema = catalogue.Schemas.FirstOrDefault(s => string.Equals(s, last, StringComparison.OrdinalIgnoreCase));
+
+            // A source never qualifies itself: the one being typed (FROM sales.▌) is not an alias.
+            var source = context.Sources.FirstOrDefault(s =>
+                string.Equals(s.ExposedName, last, StringComparison.OrdinalIgnoreCase) && !(position >= s.Span.Start && position <= s.Span.End));
+            if (source is not null && !(tablePosition && schema is not null))
+            {
+                return Lookup(catalogue, source.Descriptor) is { } table ? [.. table.Columns.Select(c => Column(c, source.ExposedName))] : [];
+            }
+
+            if (schema is not null)
+            {
+                Func<DbObject, bool> filter = tablePosition ? IsRowSource : _ => true;
+                return [.. catalogue.Objects
+                    .Where(o => string.Equals(o.Schema, schema, StringComparison.OrdinalIgnoreCase) && filter(o))
+                    .Select(o => Object(o, qualified: false))];
+            }
+        }
+
+        // schema.table. or table. without an alias: that object's columns.
+        var named = qualifier.Count >= 2 ? Find(catalogue, qualifier[^2], last) : ResolveOnePart(catalogue, last);
+        return named is null ? [] : [.. named.Columns.Select(c => Column(c, named.Name))];
+    }
+
+    private static IEnumerable<CompletionItem> Objects(CatalogueSnapshot catalogue, Func<DbObject, bool> filter)
+    {
+        var unqualified = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "dbo" };
+        if (catalogue.DefaultSchema is { } defaultSchema)
+        {
+            unqualified.Add(defaultSchema);
+        }
+
+        return catalogue.Objects.Where(filter).Select(o => Object(o, qualified: !unqualified.Contains(o.Schema)));
+    }
+
+    private static CompletionItem Object(DbObject item, bool qualified)
+    {
+        var label = qualified ? $"{Quote(item.Schema)}.{Quote(item.Name)}" : Quote(item.Name);
+        var detail = $"{item.Schema}.{item.Name} ({Describe(item.Kind)})";
+        var kind = item.Kind switch
+        {
+            DbObjectKind.View => CompletionItemKind.View,
+            DbObjectKind.Procedure => CompletionItemKind.Procedure,
+            DbObjectKind.ScalarFunction or DbObjectKind.TableValuedFunction => CompletionItemKind.Function,
+            _ => CompletionItemKind.Table,
+        };
+        return new CompletionItem(label, kind, detail);
+    }
+
+    private static CompletionItem Column(DbColumn column, string source) =>
+        new(Quote(column.Name), CompletionItemKind.Column, $"{source}.{column.Name} {column.DataType}{(column.IsNullable ? " NULL" : " NOT NULL")}");
+
+    private static bool IsRowSource(DbObject item) =>
+        item.Kind is DbObjectKind.Table or DbObjectKind.View or DbObjectKind.TableValuedFunction or DbObjectKind.Synonym;
+
+    private static string Describe(DbObjectKind kind) => kind switch
+    {
+        DbObjectKind.TableValuedFunction => "table-valued function",
+        DbObjectKind.ScalarFunction => "scalar function",
+        DbObjectKind.TableType => "table type",
+        _ => kind.ToString().ToLowerInvariant(),
+    };
+
+    /// <summary>
+    /// The catalogue object named by a resolver descriptor (<c>name:customers</c>, <c>name:sales.order</c>,
+    /// <c>name:db.dbo.t</c>). Three- and four-part names resolve only within the connected database.
+    /// </summary>
+    internal static DbObject? Lookup(CatalogueSnapshot catalogue, string descriptor)
+    {
+        if (!descriptor.StartsWith("name:", StringComparison.Ordinal))
+        {
+            return null; // derived tables and table variables: binder (later)
+        }
+
+        var parts = descriptor["name:".Length..].Split('.');
+        return parts.Length switch
+        {
+            1 => ResolveOnePart(catalogue, parts[0]),
+            2 => Find(catalogue, parts[0], parts[1]),
+            _ when string.Equals(parts[^3], catalogue.Connection.Database, StringComparison.OrdinalIgnoreCase) =>
+                parts[^2].Length == 0 ? ResolveOnePart(catalogue, parts[^1]) : Find(catalogue, parts[^2], parts[^1]),
+            _ => null,
+        };
+    }
+
+    /// <summary>The resolver lower-cases names; under a case-sensitive collation fall back to a case-insensitive match.</summary>
+    private static DbObject? Find(CatalogueSnapshot catalogue, string schema, string name) =>
+        catalogue.Find(schema, name)
+        ?? (catalogue.IsCaseSensitive
+            ? catalogue.Objects.FirstOrDefault(o => string.Equals(o.Schema, schema, StringComparison.OrdinalIgnoreCase) && string.Equals(o.Name, name, StringComparison.OrdinalIgnoreCase))
+            : null);
+
+    private static DbObject? ResolveOnePart(CatalogueSnapshot catalogue, string name) =>
+        (catalogue.DefaultSchema is { } schema ? Find(catalogue, schema, name) : null) ?? Find(catalogue, "dbo", name);
+
+    /// <summary>
+    /// The dotted name before the word being typed: <c>c.Na▌</c> → [c]; <c>dbo.▌</c> → [dbo]; <c>db.dbo.T▌</c> → [db, dbo].
+    /// Null when the word is not preceded by a dot.
+    /// </summary>
+    internal static IReadOnlyList<string>? QualifierBefore(SyntaxTree tree, int position)
+    {
+        var tokens = tree.Root.DescendantTokens().Where(t => t.Kind != SyntaxKind.EndOfFileToken && t.Span.End <= position).ToList();
+        var index = tokens.Count - 1;
+        if (index >= 0 && IsName(tokens[index]) && tokens[index].Span.End == position)
+        {
+            index--; // the partial word itself
+        }
+
+        var parts = new List<string>();
+        while (index >= 1 && tokens[index].Kind == SyntaxKind.DotToken && IsAdjacent(tokens[index - 1], tokens[index]) && IsName(tokens[index - 1]))
+        {
+            parts.Insert(0, CompletionContextResolver.Normalize(tokens[index - 1].Text));
+            index -= 2;
+        }
+
+        return parts.Count == 0 ? null : parts;
+    }
+
+    private static bool IsAdjacent(SyntaxToken left, SyntaxToken right) => left.Span.End == right.Position;
+
+    private static bool IsName(SyntaxToken token) =>
+        token.Kind is SyntaxKind.IdentifierToken or SyntaxKind.QuotedIdentifierToken or SyntaxKind.KeywordToken;
+
+    private static bool IsAfterExec(SyntaxTree tree, int position)
+    {
+        var before = tree.Root.DescendantTokens().Where(t => t.Kind != SyntaxKind.EndOfFileToken && t.Span.End <= position).ToList();
+        var index = before.Count - 1;
+        if (index >= 0 && IsName(before[index]) && before[index].Span.End == position && !IsWord(before[index], "EXEC", "EXECUTE"))
+        {
+            index--;
+        }
+
+        return index >= 0 && IsWord(before[index], "EXEC", "EXECUTE");
+    }
+
+    private static bool IsWord(SyntaxToken token, params string[] words) =>
+        token.Kind is SyntaxKind.KeywordToken or SyntaxKind.IdentifierToken && words.Any(w => token.Text.Equals(w, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Brackets names that are not regular identifiers or are reserved keywords.</summary>
+    internal static string Quote(string name)
+    {
+        var regular = name.Length > 0
+            && (char.IsLetter(name[0]) || name[0] is '_' or '#')
+            && name.All(c => char.IsLetterOrDigit(c) || c is '_' or '@' or '#' or '$')
+            && !SyntaxFacts.IsReservedKeyword(name);
+        return regular ? name : "[" + name.Replace("]", "]]", StringComparison.Ordinal) + "]";
+    }
+}

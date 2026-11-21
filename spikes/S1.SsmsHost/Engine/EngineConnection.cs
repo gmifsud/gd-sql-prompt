@@ -58,6 +58,44 @@ public sealed class EngineCompletionItem
 }
 
 /// <summary>Text of a document at one moment, plus an opaque host object (the editor snapshot) to map results back.</summary>
+/// <summary>A query window's connection as the host reports it; sent to the engine as <c>sqlwc/setConnection</c>.</summary>
+public sealed class EngineQueryConnection : IEquatable<EngineQueryConnection>
+{
+    public EngineQueryConnection(string server, string database, string authentication, bool encrypt, bool trustServerCertificate)
+    {
+        Server = server;
+        Database = database;
+        Authentication = authentication;
+        Encrypt = encrypt;
+        TrustServerCertificate = trustServerCertificate;
+    }
+
+    public string Server { get; }
+
+    public string Database { get; }
+
+    /// <summary><c>windows</c>, <c>sql</c> or <c>other:N</c> (SSMS's AuthenticationType).</summary>
+    public string Authentication { get; }
+
+    public bool Encrypt { get; }
+
+    public bool TrustServerCertificate { get; }
+
+    public bool Equals(EngineQueryConnection? other) =>
+        other is not null
+        && string.Equals(Server, other.Server, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(Database, other.Database, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(Authentication, other.Authentication, StringComparison.Ordinal)
+        && Encrypt == other.Encrypt
+        && TrustServerCertificate == other.TrustServerCertificate;
+
+    public override bool Equals(object? obj) => Equals(obj as EngineQueryConnection);
+
+    public override int GetHashCode() => StringComparer.OrdinalIgnoreCase.GetHashCode(Server) ^ StringComparer.OrdinalIgnoreCase.GetHashCode(Database);
+
+    public override string ToString() => $"{Server}/{Database} ({Authentication})";
+}
+
 /// <summary>A replacement of <see cref="Length"/> characters at <see cref="Start"/>, in the text that was formatted.</summary>
 public sealed class EngineTextEdit
 {
@@ -520,6 +558,75 @@ public sealed class EngineConnection : IDisposable
         {
             textDocument = new { uri = document.Uri, languageId = "sql", version, text = text.Text },
         })).ConfigureAwait(false);
+
+        // After a restart the engine has forgotten connections too: re-send it with the document.
+        if (document.Connection is { } connection)
+        {
+            await SendConnectionAsync(document.Uri, connection).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Tells the engine which server and database <paramref name="uri"/> is connected to (sent only when it changes,
+    /// and again after an engine restart). The engine loads that database's catalogue for schema-aware completion.
+    /// </summary>
+    public void SetConnection(string uri, EngineQueryConnection? connection)
+    {
+        OpenDocument? document;
+        lock (_gate)
+        {
+            if (!_documents.TryGetValue(uri, out document) || Equals(document.Connection, connection))
+            {
+                return;
+            }
+
+            document.Connection = connection;
+        }
+
+        _log($"Connection for {uri}: {(connection?.ToString() ?? "none")}.");
+        _ = Task.Run(() => SendConnectionAsync(uri, connection));
+    }
+
+    private Task SendConnectionAsync(string uri, EngineQueryConnection? connection) =>
+        SendAsync(rpc => rpc.NotifyWithParameterObjectAsync("sqlwc/setConnection", new
+        {
+            textDocument = new { uri },
+            server = connection?.Server,
+            database = connection?.Database,
+            authentication = connection?.Authentication,
+            encrypt = connection?.Encrypt ?? false,
+            trustServerCertificate = connection?.TrustServerCertificate ?? false,
+        }));
+
+    /// <summary>The engine's catalogue state for <paramref name="uri"/>, as one line for diagnostics.</summary>
+    public async Task<string> GetCatalogueStatusAsync(string uri, CancellationToken cancellationToken)
+    {
+        JsonRpc? rpc;
+        Task ready;
+        lock (_gate)
+        {
+            (rpc, ready) = (_rpc, _ready);
+        }
+
+        if (rpc is null)
+        {
+            return "engine not running";
+        }
+
+        try
+        {
+            await ready.ConfigureAwait(false);
+            var status = await rpc.InvokeWithParameterObjectAsync<JToken>("sqlwc/catalogueStatus", new { textDocument = new { uri } }, cancellationToken).ConfigureAwait(false);
+            var state = status?.Value<string>("state") ?? "?";
+            var where = status?.Value<string>("server") is { } server ? $" {server}/{status?.Value<string>("database")}" : string.Empty;
+            var objects = status?.Value<int?>("objects") is int count && count > 0 ? $", {count:N0} objects ({status?.Value<string>("completeness")}), loaded {status?.Value<string>("loadedAt")}" : string.Empty;
+            var error = status?.Value<string>("error") is { } message ? $" — {message}" : string.Empty;
+            return state + where + objects + error;
+        }
+        catch (Exception exception) when (exception is OperationCanceledException or ConnectionLostException or ObjectDisposedException or RemoteInvocationException or System.IO.IOException)
+        {
+            return "unavailable: " + exception.GetType().Name;
+        }
     }
 
     private async Task SendChangeAsync(OpenDocument document, DocumentText? exactText = null)
@@ -823,6 +930,9 @@ public sealed class EngineConnection : IDisposable
         }
 
         public int OpenedInGeneration { get; set; }
+
+        /// <summary>Last connection reported for the document (re-sent after a restart).</summary>
+        public EngineQueryConnection? Connection { get; set; }
 
         public DocumentText Capture() => _currentText();
 

@@ -14,12 +14,17 @@ public static class LanguageServerHost
     /// Messages are dispatched one at a time, in arrival order, so <c>didChange</c> notifications
     /// are applied in the sequence the client sent them.
     /// </summary>
-    public static (JsonRpc Rpc, LanguageServer Server) Start(Stream sending, Stream receiving)
+    /// <param name="sending">Stream the server writes responses and notifications to.</param>
+    /// <param name="receiving">Stream the server reads client messages from.</param>
+    /// <param name="catalogueProvider">Null for SQL Server; tests pass a fake.</param>
+    public static (JsonRpc Rpc, LanguageServer Server) Start(Stream sending, Stream receiving, SqlCompanion.Engine.Metadata.ICatalogueProvider? catalogueProvider = null)
     {
+        var connections = new DocumentConnections(catalogueProvider, message => Console.Error.WriteLine(message));
         var server = new LanguageServer(
-            new KeywordCompletionService(),
+            new SchemaCompletionService(connections),
             new SqlFormattingService(StyleProfile.Default),
-            new SyntaxDiagnosticService());
+            new SyntaxDiagnosticService(),
+            connections);
 
         var rpc = new JsonRpc(new HeaderDelimitedMessageHandler(sending, receiving, CreateFormatter()))
         {

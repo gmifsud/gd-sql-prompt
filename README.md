@@ -18,7 +18,7 @@ A T-SQL developer productivity platform — schema-aware completion, formatting,
 | LSP server (stdio) | initialise / sync / diagnostics / completion / formatting / shutdown |
 | CLI | `lex`, `analyze`, `format` |
 | Formatter | v0.1: clause layout, lists, predicates, CASE, control flow; 4 profiles; verify-or-refuse ([design](docs/formatter.md)) |
-| Completion | Keywords + document variables (Phase 2 makes it scope-aware) |
+| Completion | Keywords, variables, and — with a connection — schemas, tables, views, routines and in-scope columns ([metadata](docs/metadata.md)) |
 | Metadata | SQL Server provider + connection-scoped catalogue cache; integration-tested on SQL Server 2025 ([design](docs/metadata.md)) |
 | Spike S1 (SSMS) | **Complete** — clean on SSMS 22; first surface is the SSMS adapter, SSMS 22+ ([evidence](docs/spikes/S1-ssms-host.md), [ADR-0005](docs/adr/0005-first-product-surface.md)) |
 | Spike S2 (parser) | Complete — target met |

@@ -40,6 +40,11 @@ internal sealed class CompletionSource : IAsyncCompletionSource
 
     private static readonly ImageElement KeywordIcon = new(new ImageId(KnownMonikers.IntellisenseKeyword.Guid, KnownMonikers.IntellisenseKeyword.Id), "Keyword");
     private static readonly ImageElement VariableIcon = new(new ImageId(KnownMonikers.LocalVariable.Guid, KnownMonikers.LocalVariable.Id), "Variable");
+    private static readonly ImageElement TableIcon = new(new ImageId(KnownMonikers.Table.Guid, KnownMonikers.Table.Id), "Table");
+    private static readonly ImageElement ViewIcon = new(new ImageId(KnownMonikers.Class.Guid, KnownMonikers.Class.Id), "View");
+    private static readonly ImageElement ColumnIcon = new(new ImageId(KnownMonikers.Field.Guid, KnownMonikers.Field.Id), "Column");
+    private static readonly ImageElement RoutineIcon = new(new ImageId(KnownMonikers.Method.Guid, KnownMonikers.Method.Id), "Routine");
+    private static readonly ImageElement SchemaIcon = new(new ImageId(KnownMonikers.Namespace.Guid, KnownMonikers.Namespace.Id), "Schema");
 
     public CompletionStartData InitializeCompletion(CompletionTrigger trigger, SnapshotPoint triggerLocation, CancellationToken token)
     {
@@ -55,7 +60,7 @@ internal sealed class CompletionSource : IAsyncCompletionSource
         var participates = trigger.Reason switch
         {
             CompletionTriggerReason.Invoke or CompletionTriggerReason.InvokeAndCommitIfUnique => true,
-            CompletionTriggerReason.Insertion => char.IsLetter(typed) || typed is '@' or '_' or '#',
+            CompletionTriggerReason.Insertion => char.IsLetter(typed) || typed is '@' or '_' or '#' || typed == '.' && IsNameBeforeDot(triggerLocation),
             _ => false,
         };
 
@@ -64,6 +69,7 @@ internal sealed class CompletionSource : IAsyncCompletionSource
             return CompletionStartData.DoesNotParticipateInCompletion;
         }
 
+        ConnectionTracker.Refresh(triggerLocation.Snapshot.TextBuffer); // catches a database switch before items are fetched
         return new CompletionStartData(CompletionParticipation.ProvidesItems, WordBefore(triggerLocation));
     }
 
@@ -91,11 +97,11 @@ internal sealed class CompletionSource : IAsyncCompletionSource
             .Select(i => new CompletionItem(
                 displayText: i.Label,
                 source: this,
-                icon: i.Kind == 6 ? VariableIcon : KeywordIcon,
+                icon: IconFor(i.Kind),
                 filters: ImmutableArray<CompletionFilter>.Empty,
-                suffix: Suffix,
+                suffix: i.Detail ?? Suffix,
                 insertText: i.Label,
-                sortText: (i.Kind == 6 ? "0" : "1") + i.Label,
+                sortText: RankOf(i.Kind) + i.Label,
                 filterText: i.Label,
                 attributeIcons: ImmutableArray<ImageElement>.Empty))
             .ToImmutableArray();
@@ -105,6 +111,53 @@ internal sealed class CompletionSource : IAsyncCompletionSource
 
     public Task<object> GetDescriptionAsync(IAsyncCompletionSession session, CompletionItem item, CancellationToken token) =>
         Task.FromResult<object>($"{item.DisplayText} — from the SQL Companion engine");
+
+    // LSP CompletionItemKind numbers from the engine (sqlwc-lsp LanguageServer.ToLspKind).
+    private static ImageElement IconFor(int kind) => kind switch
+    {
+        5 => ColumnIcon,
+        6 => VariableIcon,
+        7 => ViewIcon,
+        22 => TableIcon,
+        2 or 3 => RoutineIcon,
+        9 => SchemaIcon,
+        _ => KeywordIcon,
+    };
+
+    /// <summary>Columns first, then variables, objects, schemas, keywords.</summary>
+    private static string RankOf(int kind) => kind switch
+    {
+        5 => "0",
+        6 => "1",
+        7 or 22 or 2 or 3 => "2",
+        9 => "3",
+        _ => "4",
+    };
+
+    /// <summary>A dot after a name (<c>c.</c>, <c>dbo.</c>, <c>[sales].</c>) opens the list; after a number (<c>1.</c>) it does not.</summary>
+    private static bool IsNameBeforeDot(SnapshotPoint dot)
+    {
+        var position = dot.Position - 1; // the trigger location is after the typed character
+        var line = dot.GetContainingLine();
+        if (position <= line.Start.Position)
+        {
+            return false;
+        }
+
+        var previous = dot.Snapshot[position - 1];
+        if (previous == ']' || previous == '"')
+        {
+            return true;
+        }
+
+        var start = position;
+        while (start > line.Start.Position && (char.IsLetterOrDigit(dot.Snapshot[start - 1]) || dot.Snapshot[start - 1] is '_' or '@' or '#' or '$'))
+        {
+            start--;
+        }
+
+        return start < position && !char.IsDigit(dot.Snapshot[start]);
+    }
 
     /// <summary>The identifier being typed, ending at the caret (the span the session filters and replaces).</summary>
     private static SnapshotSpan WordBefore(SnapshotPoint point)

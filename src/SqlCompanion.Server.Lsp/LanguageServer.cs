@@ -13,7 +13,8 @@ namespace SqlCompanion.Server.Lsp;
 public sealed class LanguageServer(
     ICompletionService completion,
     IFormattingService formatting,
-    IDiagnosticService diagnostics)
+    IDiagnosticService diagnostics,
+    DocumentConnections? connections = null)
 {
     private const string DiagnosticSource = "sqlwc";
 
@@ -81,7 +82,27 @@ public sealed class LanguageServer(
     public Task DidCloseAsync(DidCloseTextDocumentParams parameters, CancellationToken cancellationToken)
     {
         _documents.Remove(parameters.TextDocument.Uri);
+        connections?.Remove(parameters.TextDocument.Uri);
         return PublishAsync(new PublishDiagnosticsParams(parameters.TextDocument.Uri, null, []), cancellationToken);
+    }
+
+    /// <summary>Host extension: the document's connection (SSMS sends it per query window).</summary>
+    [JsonRpcMethod("sqlwc/setConnection", UseSingleObjectParameterDeserialization = true)]
+    public void SetConnection(SetConnectionParams parameters)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        connections?.Set(
+            parameters.TextDocument.Uri,
+            parameters.Server is null || parameters.Database is null
+                ? null
+                : new ConnectionSettings(parameters.Server, parameters.Database, parameters.Authentication ?? "windows", parameters.Encrypt, parameters.TrustServerCertificate));
+    }
+
+    [JsonRpcMethod("sqlwc/catalogueStatus", UseSingleObjectParameterDeserialization = true)]
+    public LspCatalogueStatus CatalogueStatus(CatalogueStatusParams parameters)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return connections?.Status(parameters.TextDocument.Uri) ?? new LspCatalogueStatus("no-connection", null, null, 0, null, null, null);
     }
 
     [JsonRpcMethod("textDocument/completion", UseSingleObjectParameterDeserialization = true)]

@@ -205,6 +205,60 @@ public sealed class EngineConnectionTests : IDisposable
         Assert.Empty(result.Edits);
     }
 
+    [Fact]
+    public async Task Connection_ReachesTheEngine_AndIsResentAfterARestart()
+    {
+        _text = "SELECT 1";
+        _engine.Open(Uri, Capture);
+        Next();
+        Assert.True(_ready.Wait(Timeout, TestContext.Current.CancellationToken));
+        Assert.StartsWith("no-connection", await _engine.GetCatalogueStatusAsync(Uri, TestContext.Current.CancellationToken), StringComparison.Ordinal);
+
+        // SQL authentication: the engine reports it as unsupported without needing a server.
+        _engine.SetConnection(Uri, new EngineQueryConnection(".\\SQL2025", "Shop", "sql", true, true));
+        await WaitForStatusAsync("unsupported .\\SQL2025/Shop");
+
+        Process.GetProcessById(_engine.ProcessId!.Value).Kill();
+        Assert.True(_ready.Wait(Timeout, TestContext.Current.CancellationToken), "engine did not restart: " + string.Join(" | ", _log));
+        Next();
+
+        await WaitForStatusAsync("unsupported .\\SQL2025/Shop"); // re-sent with the document, not lost
+    }
+
+    [Fact]
+    public void Connection_IsSentOnlyWhenItChanges()
+    {
+        _text = "SELECT 1";
+        _engine.Open(Uri, Capture);
+        Next();
+        var connection = new EngineQueryConnection(".\\SQL2025", "Shop", "windows", true, true);
+
+        _engine.SetConnection(Uri, connection);
+        _engine.SetConnection(Uri, new EngineQueryConnection(".\\sql2025", "SHOP", "windows", true, true)); // same, other case
+        _engine.SetConnection(Uri, new EngineQueryConnection(".\\SQL2025", "Other", "windows", true, true));
+
+        Assert.Equal(2, _log.Count(l => l.StartsWith("Connection for", StringComparison.Ordinal)));
+    }
+
+    private async Task WaitForStatusAsync(string expectedPrefix)
+    {
+        var deadline = Stopwatch.StartNew();
+        string status;
+        do
+        {
+            status = await _engine.GetCatalogueStatusAsync(Uri, TestContext.Current.CancellationToken);
+            if (status.StartsWith(expectedPrefix, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+        while (deadline.Elapsed < Timeout);
+
+        Assert.Fail($"status '{status}' never started with '{expectedPrefix}'. Log: {string.Join(" | ", _log)}");
+    }
+
     private static string Apply(string text, IReadOnlyList<EngineTextEdit> edits)
     {
         var builder = new System.Text.StringBuilder(text);

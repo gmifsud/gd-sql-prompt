@@ -6,6 +6,7 @@ Prototype for the [S1 protocol](../../docs/spikes/S1-ssms-host.md). **Not for pr
 |---|---|---|
 | 1 | 0.1.0 | Loads into SSMS 22 (SSMS 21 dropped by ADR-0005), logs host facts and editor content types, adds **Tools → SQL Companion: S1 diagnostics** |
 | 2 | 0.2.0 | Runs the engine (`sqlwc-lsp`, .NET 10) **out of process** and shows its diagnostics as squiggles in query windows; restarts it if it dies |
+| 9 | 0.9.0 | **Schema-aware completion** (Replace mode): tables, views, functions and procedures from the query window's database; columns of the tables in scope, after `alias.` too. Windows authentication only for now |
 | 8 | 0.8.0 | **Format SQL** (*Tools → SQL Companion: Format SQL*, **Ctrl+K, Ctrl+Y**): the selection, or the whole window when nothing is selected, through the engine's formatter; one undo step; editor tab settings honoured; never applied if the query changed meanwhile |
 | 4 | 0.7.0 | **Write** test (*Tools → SQL Companion: Uppercase selection*, one undoable edit) with a default key binding **Ctrl+K, Ctrl+Y**; diagnostics list our bindings and any SSMS command on the same chord |
 | 6b | 0.6.1 | Probe also reads `IsConnected`, `Live` and the window's own ADO.NET connection (`State`, `Database`) — the candidate for the **current** database |
@@ -28,6 +29,23 @@ Or locally (Visual Studio 2026 with the extension development workload):
 
 Close SSMS, double-click the `.vsix`. Installing 0.2.0 over 0.1.0 is the **upgrade** test.
 Uninstall (from SSMS's `Common7\IDE`): `VSIXInstaller.exe /uninstall:SqlCompanion.S1.SsmsHost.3fc294e9-e11e-40ef-90f0-ac920191c57d`.
+
+## Step 9 test script — schema-aware completion (≈ 10 minutes)
+
+Needs a query window connected with **Windows authentication** (SQL authentication is reported as unsupported until
+spike S5) and the completion mode set to **Replace**.
+
+1. Install 0.9.0. Open **New Query** on a database with tables. Wait a second, then run *S1 diagnostics*: the
+   *Schema catalogue* line should read `ready … N objects (Complete)` for your server and database.
+2. Type `SELECT * FROM ` → schemas, tables and views appear (other schemas as `schema.table`). Type `sales.` (a
+   schema you have) → only that schema's objects.
+3. Type `SELECT c. FROM dbo.SomeTable AS c` with the caret after `c.` → that table's columns, with their types.
+4. In `SELECT | FROM dbo.A AS a JOIN dbo.B AS b ON …` (caret at `|`) → columns of both tables, listed before keywords.
+5. `EXEC ` → procedures.
+6. Switch database in the toolbar drop-down, type again → names from the new database (diagnostics shows it).
+7. Create a table in another window, wait 5 s, type `FROM ` again → the new table is offered.
+8. A window connected with SQL authentication → diagnostics says `unsupported`; keyword completion still works.
+9. Send the diagnostics text and `s1-host.log` (the log omits server and database names).
 
 ## Step 8 test script — Format SQL (≈ 5 minutes)
 

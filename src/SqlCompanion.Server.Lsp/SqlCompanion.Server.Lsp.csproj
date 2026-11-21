@@ -3,6 +3,8 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>sqlwc-lsp</AssemblyName>
     <RootNamespace>SqlCompanion.Server.Lsp</RootNamespace>
+    <!-- The SQL Server metadata provider (Microsoft.Data.SqlClient) needs ICU (S3 finding F6). -->
+    <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="StreamJsonRpc" />
@@ -11,5 +13,6 @@
     <ProjectReference Include="..\SqlCompanion.Engine.Analysis\SqlCompanion.Engine.Analysis.csproj" />
     <ProjectReference Include="..\SqlCompanion.Engine.Binding\SqlCompanion.Engine.Binding.csproj" />
     <ProjectReference Include="..\SqlCompanion.Engine.Formatting\SqlCompanion.Engine.Formatting.csproj" />
+    <ProjectReference Include="..\SqlCompanion.Metadata.SqlServer\SqlCompanion.Metadata.SqlServer.csproj" />
   </ItemGroup>
 </Project>

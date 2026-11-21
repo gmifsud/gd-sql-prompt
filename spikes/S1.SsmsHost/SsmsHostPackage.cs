@@ -73,6 +73,7 @@ public sealed class SsmsHostPackage : AsyncPackage
         if (await GetServiceAsync(typeof(EnvDTE.DTE)) is EnvDTE.DTE dte)
         {
             _modeController = new CompletionModeController(this, dte, JoinableTaskFactory);
+            ConnectionTracker.Initialize(dte, JoinableTaskFactory);
             if (CompletionModeSettings.Mode == CompletionMode.Replace)
             {
                 _modeController.ApplyToActiveWindow("package load"); // windows opened before the background load
@@ -160,6 +161,44 @@ public sealed class SsmsHostPackage : AsyncPackage
         VsShellUtilities.ShowMessageBox(this, message, "SQL Companion - completion mode", OLEMSGICON.OLEMSGICON_INFO, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
     }
 
+    /// <summary>The active query window's connection and the engine's catalogue for it; names omitted from the log variant.</summary>
+    private (string Full, string Redacted) DescribeCatalogue(EnvDTE.DTE? dte)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        if (!EngineHost.IsCreated)
+        {
+            return ("engine not started (open a query window)", "engine not started");
+        }
+
+        string? path;
+        try
+        {
+            path = dte?.ActiveDocument?.FullName;
+        }
+        catch (ArgumentException)
+        {
+            path = null;
+        }
+
+        if (path is null || !path.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))
+        {
+            return ("activate a query window, then run diagnostics again", "no query window active");
+        }
+
+        var connection = ConnectionTracker.ReadActiveQueryConnection();
+        var uri = new Uri(path).AbsoluteUri;
+        string status;
+        using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3)))
+        {
+            status = JoinableTaskFactory.Run(() => EngineHost.Engine.GetCatalogueStatusAsync(uri, timeout.Token));
+        }
+
+        var state = status.Split(' ')[0];
+        var objects = System.Text.RegularExpressions.Regex.Match(status, @"[\d,]+ objects \(\w+\)").Value;
+        var auth = connection?.Authentication ?? "unknown";
+        return ($"{status} · window: {connection?.ToString() ?? "not a connected query window"}", $"{state} {objects} · authentication {auth}".TrimEnd());
+    }
+
     /// <summary>Format SQL (Ctrl+K, Ctrl+Y): selection or document, through the engine; one undo step.</summary>
     private void OnFormatSql(object sender, EventArgs e)
     {
@@ -201,6 +240,7 @@ public sealed class SsmsHostPackage : AsyncPackage
         var intelliSenseCommands = dte is null ? "  (DTE unavailable)" : SsmsIntelliSense.DescribeCommands(dte);
 
         var bindings = dte is null ? "  (DTE unavailable)" : KeyBindingReport.Describe(dte, CommandSet);
+        var (catalogue, catalogueRedacted) = DescribeCatalogue(dte);
 
         string Summary(bool redact) =>
             $"Host: {_hostDescription}{Environment.NewLine}{Environment.NewLine}" +
@@ -210,6 +250,7 @@ public sealed class SsmsHostPackage : AsyncPackage
             $"Engine: {engine}{Environment.NewLine}Engine path: {EngineHost.ServerPath}{Environment.NewLine}{Environment.NewLine}" +
             $"Completion: {CompletionStats.Summary}{Environment.NewLine}Providers for SQL editors:{Environment.NewLine}{CompletionProviderReport.Summary}{Environment.NewLine}{Environment.NewLine}" +
             $"Commands and key bindings (step 4):{Environment.NewLine}{bindings}{Environment.NewLine}{Environment.NewLine}" +
+            $"Schema catalogue (step 9): {(redact ? catalogueRedacted : catalogue)}{Environment.NewLine}{Environment.NewLine}" +
             $"Active connection (step 6):{Environment.NewLine}{ConnectionProbe.Describe(dte, redact)}{Environment.NewLine}{Environment.NewLine}" +
             $"Full log: {SpikeLog.FilePath}";
 

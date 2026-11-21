@@ -32,6 +32,15 @@ public sealed record DocumentRangeFormattingParams(TextDocumentIdentifier TextDo
 
 public sealed record LspTextEdit(LspRange Range, string NewText);
 
+/// <summary><c>sqlwc/setConnection</c>: the document's server and database; a null server clears it.</summary>
+public sealed record SetConnectionParams(
+    TextDocumentIdentifier TextDocument, string? Server, string? Database, string? Authentication, bool Encrypt, bool TrustServerCertificate);
+
+public sealed record CatalogueStatusParams(TextDocumentIdentifier TextDocument);
+
+/// <summary><c>sqlwc/catalogueStatus</c> result. <c>State</c>: no-connection, unsupported, loading, failed, refreshing or ready.</summary>
+public sealed record LspCatalogueStatus(string State, string? Server, string? Database, int Objects, string? Completeness, string? LoadedAt, string? Error);
+
 public sealed record LspCompletionItem(string Label, int Kind, string? Detail);
 
 public sealed record LspCompletionList(bool IsIncomplete, IReadOnlyList<LspCompletionItem> Items);

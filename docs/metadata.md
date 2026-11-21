@@ -32,6 +32,13 @@ host (LSP / SSMS) ──► CatalogueCache ── EnsureFreshAsync / RefreshAsyn
 | A catalogue section the login cannot read becomes a warning | Spec: inaccessible metadata must not prevent assistance for accessible objects |
 | A caller's cancellation ends only its own wait | Several editors may wait on one load |
 
+## Hosts
+
+| Host | How the catalogue is reached |
+|---|---|
+| LSP (`sqlwc-lsp`) | `sqlwc/setConnection` per document (server, database, authentication, encryption); `DocumentConnections` maps documents to cache entries and serves `SchemaCompletionService`; `sqlwc/catalogueStatus` reports the state. Windows authentication only (S5) |
+| SSMS extension | `ConnectionTracker` reads the active query window's connection on activation and when completion starts (F4) and sends changes; the engine client re-sends connections after an engine restart |
+
 ## Known limits
 
 | Limit | Plan |
