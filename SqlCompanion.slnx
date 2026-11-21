@@ -13,12 +13,14 @@
     <Project Path="src/SqlCompanion.Engine.Binding/SqlCompanion.Engine.Binding.csproj" />
     <Project Path="src/SqlCompanion.Engine.Formatting/SqlCompanion.Engine.Formatting.csproj" />
     <Project Path="src/SqlCompanion.Engine.Metadata/SqlCompanion.Engine.Metadata.csproj" />
+    <Project Path="src/SqlCompanion.Metadata.SqlServer/SqlCompanion.Metadata.SqlServer.csproj" />
     <Project Path="src/SqlCompanion.Engine.Syntax/SqlCompanion.Engine.Syntax.csproj" />
     <Project Path="src/SqlCompanion.Server.Lsp/SqlCompanion.Server.Lsp.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/SqlCompanion.Cli.Tests/SqlCompanion.Cli.Tests.csproj" />
     <Project Path="tests/SqlCompanion.Engine.Tests/SqlCompanion.Engine.Tests.csproj" />
+    <Project Path="tests/SqlCompanion.Metadata.Tests/SqlCompanion.Metadata.Tests.csproj" />
     <Project Path="tests/SqlCompanion.S1.EngineConnection.Tests/SqlCompanion.S1.EngineConnection.Tests.csproj" />
     <Project Path="tests/SqlCompanion.Server.Lsp.Tests/SqlCompanion.Server.Lsp.Tests.csproj" />
   </Folder>

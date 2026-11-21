@@ -19,7 +19,7 @@ A T-SQL developer productivity platform — schema-aware completion, formatting,
 | CLI | `lex`, `analyze`, `format` |
 | Formatter | v0.1: clause layout, lists, predicates, CASE, control flow; 4 profiles; verify-or-refuse ([design](docs/formatter.md)) |
 | Completion | Keywords + document variables (Phase 2 makes it scope-aware) |
-| Metadata | Contracts only (spike S3) |
+| Metadata | SQL Server provider + connection-scoped catalogue cache; integration-tested on SQL Server 2025 ([design](docs/metadata.md)) |
 | Spike S1 (SSMS) | **Complete** — clean on SSMS 22; first surface is the SSMS adapter, SSMS 22+ ([evidence](docs/spikes/S1-ssms-host.md), [ADR-0005](docs/adr/0005-first-product-surface.md)) |
 | Spike S2 (parser) | Complete — target met |
 | Spike S3 (metadata) | Answered and confirmed on Windows: composite staleness token, spec-scale load 1.1 s cold ([report](docs/spikes/S3-metadata.md)); remote run pending |
@@ -35,13 +35,15 @@ src/
   SqlCompanion.Engine.Binding        completion context resolver, completion
   SqlCompanion.Engine.Formatting     formatter: Doc algebra, layout, verify-or-refuse
   SqlCompanion.Engine.Analysis       diagnostics and rules
-  SqlCompanion.Engine.Metadata       catalogue snapshot and provider contracts
+  SqlCompanion.Engine.Metadata       catalogue snapshot, provider contract, catalogue cache
+  SqlCompanion.Metadata.SqlServer    SQL Server / Azure SQL catalogue provider
   SqlCompanion.Server.Lsp            sqlwc-lsp — Language Server over stdio
   SqlCompanion.Cli                   sqlwc — command-line tools
 tests/
   Corpus/                            byte-exact SQL fixtures shared by tests and benchmarks
   SqlCompanion.Engine.Tests
   SqlCompanion.Server.Lsp.Tests      end-to-end LSP over in-memory streams
+  SqlCompanion.Metadata.Tests        catalogue cache; SQL Server provider (set SQLCOMPANION_TEST_SQL to run against a server)
 bench/
   SqlCompanion.Benchmarks            BenchmarkDotNet
 spikes/

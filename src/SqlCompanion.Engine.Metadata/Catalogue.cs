@@ -1,9 +1,21 @@
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 
 namespace SqlCompanion.Engine.Metadata;
 
-/// <summary>Identifies the scope of a metadata cache: one database on one server.</summary>
-public sealed record ConnectionKey(string Server, string Database);
+/// <summary>Identifies the scope of a metadata cache: one database on one server. Compared case-insensitively.</summary>
+public sealed record ConnectionKey(string Server, string Database)
+{
+    public bool Equals(ConnectionKey? other) =>
+        other is not null
+        && string.Equals(Server, other.Server, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(Database, other.Database, StringComparison.OrdinalIgnoreCase);
+
+    public override int GetHashCode() => HashCode.Combine(
+        StringComparer.OrdinalIgnoreCase.GetHashCode(Server), StringComparer.OrdinalIgnoreCase.GetHashCode(Database));
+
+    public override string ToString() => $"{Server}/{Database}";
+}
 
 public enum DbObjectKind
 {
@@ -13,30 +25,146 @@ public enum DbObjectKind
     ScalarFunction,
     TableValuedFunction,
     Synonym,
+    TableType,
 }
 
-public sealed record DbColumn(string Name, string DataType, bool IsNullable, int Ordinal);
+/// <summary>A column of a table, view, table-valued function or table type.</summary>
+/// <param name="Name">Column name.</param>
+/// <param name="DataType">Display form, e.g. <c>nvarchar(50)</c>, <c>decimal(10,2)</c>, <c>varchar(max)</c>.</param>
+/// <param name="IsNullable">Whether the column accepts NULL.</param>
+/// <param name="Ordinal">1-based position.</param>
+/// <param name="IsIdentity">An identity column (not insertable by default).</param>
+/// <param name="IsComputed">A computed column (never insertable).</param>
+public sealed record DbColumn(string Name, string DataType, bool IsNullable, int Ordinal, bool IsIdentity = false, bool IsComputed = false);
 
-public sealed record DbObject(string Schema, string Name, DbObjectKind Kind, ImmutableArray<DbColumn> Columns);
+/// <summary>A parameter of a procedure or function.</summary>
+/// <param name="Name">Including the leading <c>@</c>.</param>
+/// <param name="DataType">Display form, as for columns.</param>
+/// <param name="Ordinal">1-based position.</param>
+/// <param name="IsOutput">An OUTPUT parameter.</param>
+/// <param name="HasDefault">Has a default value, so it may be omitted. SQL Server reports this only for CLR routines
+/// (<c>sys.parameters.has_default_value</c> is 0 for T-SQL defaults); T-SQL defaults need the module definition parsed.</param>
+public sealed record DbParameter(string Name, string DataType, int Ordinal, bool IsOutput, bool HasDefault);
+
+/// <summary>A table, view, routine, synonym or table type. Columns and parameters are empty until loaded.</summary>
+public sealed record DbObject(int ObjectId, string Schema, string Name, DbObjectKind Kind)
+{
+    public ImmutableArray<DbColumn> Columns { get; init; } = [];
+
+    public ImmutableArray<DbParameter> Parameters { get; init; } = [];
+
+    /// <summary>Return type of a scalar function.</summary>
+    public string? ReturnType { get; init; }
+
+    /// <summary>The object a synonym names, as written (<c>[db].[schema].[name]</c>).</summary>
+    public string? SynonymTarget { get; init; }
+}
+
+/// <summary>A foreign key; columns are paired by position.</summary>
+public sealed record DbForeignKey(string Name, int FromObjectId, int ToObjectId, ImmutableArray<string> FromColumns, ImmutableArray<string> ToColumns);
+
+public enum CatalogueCompleteness
+{
+    /// <summary>Schemas and object names only: published first so name completion starts early (S3 F3/F10).</summary>
+    ObjectsOnly,
+
+    /// <summary>Columns, parameters and foreign keys included.</summary>
+    Complete,
+}
 
 /// <summary>
-/// An immutable catalogue snapshot. Refresh produces a new snapshot that replaces the old one
-/// atomically, so readers never observe a partially refreshed catalogue.
+/// An immutable catalogue snapshot. A refresh produces a new snapshot that replaces the old one atomically, so
+/// readers never observe a partially refreshed catalogue. Name lookup follows the database collation's case rule.
 /// </summary>
-/// <param name="Connection">The database this snapshot describes.</param>
-/// <param name="StalenessToken">Opaque value compared against the provider's current token to detect change.</param>
-/// <param name="LoadedAt">When the snapshot was loaded; surfaced to users when assistance relies on stale metadata.</param>
-/// <param name="Objects">Accessible objects. Objects the login cannot see are absent, not errors.</param>
-public sealed record CatalogueSnapshot(
-    ConnectionKey Connection,
-    string StalenessToken,
-    DateTimeOffset LoadedAt,
-    ImmutableArray<DbObject> Objects);
+public sealed class CatalogueSnapshot
+{
+    private readonly FrozenDictionary<string, DbObject> _byQualifiedName;
+    private readonly FrozenDictionary<string, ImmutableArray<DbObject>> _byName;
+    private readonly FrozenDictionary<int, DbObject> _byId;
 
-/// <summary>Database-specific metadata loader (spike S3 implements SQL Server / Azure SQL).</summary>
+    public CatalogueSnapshot(
+        ConnectionKey connection,
+        string stalenessToken,
+        DateTimeOffset loadedAt,
+        CatalogueCompleteness completeness,
+        bool isCaseSensitive,
+        string? defaultSchema,
+        ImmutableArray<string> schemas,
+        ImmutableArray<DbObject> objects,
+        ImmutableArray<DbForeignKey> foreignKeys,
+        ImmutableArray<string> warnings)
+    {
+        Connection = connection;
+        StalenessToken = stalenessToken;
+        LoadedAt = loadedAt;
+        Completeness = completeness;
+        IsCaseSensitive = isCaseSensitive;
+        DefaultSchema = defaultSchema;
+        Schemas = schemas;
+        Objects = objects;
+        ForeignKeys = foreignKeys;
+        Warnings = warnings;
+
+        var comparer = isCaseSensitive ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+        _byQualifiedName = objects
+            .GroupBy(o => o.Schema + "\u0001" + o.Name, comparer)
+            .ToFrozenDictionary(g => g.Key, g => g.First(), comparer);
+        _byName = objects
+            .GroupBy(o => o.Name, comparer)
+            .ToFrozenDictionary(g => g.Key, g => g.ToImmutableArray(), comparer);
+        _byId = objects.ToFrozenDictionary(o => o.ObjectId);
+    }
+
+    public ConnectionKey Connection { get; }
+
+    /// <summary>Compared with the provider's current token to detect a schema change.</summary>
+    public string StalenessToken { get; }
+
+    /// <summary>Surfaced to users when assistance relies on stale metadata (CMP-014).</summary>
+    public DateTimeOffset LoadedAt { get; }
+
+    public CatalogueCompleteness Completeness { get; }
+
+    /// <summary>From the database collation (<c>_CS</c> or binary): identifiers compare case-sensitively.</summary>
+    public bool IsCaseSensitive { get; }
+
+    /// <summary>The login's default schema, searched first for one-part names.</summary>
+    public string? DefaultSchema { get; }
+
+    public ImmutableArray<string> Schemas { get; }
+
+    /// <summary>Accessible objects. Objects the login cannot see are absent, not errors.</summary>
+    public ImmutableArray<DbObject> Objects { get; }
+
+    public ImmutableArray<DbForeignKey> ForeignKeys { get; }
+
+    /// <summary>Catalogue sections that could not be read (e.g. permission denied); the rest is still usable.</summary>
+    public ImmutableArray<string> Warnings { get; }
+
+    public DbObject? Find(string schema, string name) =>
+        _byQualifiedName.GetValueOrDefault(schema + "\u0001" + name);
+
+    public DbObject? FindById(int objectId) => _byId.GetValueOrDefault(objectId);
+
+    /// <summary>Every object with this name, in any schema (the binder applies resolution rules).</summary>
+    public ImmutableArray<DbObject> FindByName(string name) => _byName.GetValueOrDefault(name, []);
+
+    /// <summary>
+    /// SQL Server's rule for a one-part name: the default schema, then <c>dbo</c>.
+    /// </summary>
+    public DbObject? Resolve(string name) =>
+        (DefaultSchema is null ? null : Find(DefaultSchema, name)) ?? Find("dbo", name);
+}
+
+/// <summary>Database-specific metadata loader (SQL Server / Azure SQL: <c>SqlCompanion.Metadata.SqlServer</c>).</summary>
 public interface ICatalogueProvider
 {
-    ValueTask<CatalogueSnapshot> LoadAsync(ConnectionKey connection, CancellationToken cancellationToken);
+    /// <summary>
+    /// Yields an <see cref="CatalogueCompleteness.ObjectsOnly"/> snapshot as soon as object names are read, then the
+    /// <see cref="CatalogueCompleteness.Complete"/> one. Both carry the staleness token read before loading began,
+    /// so a schema change made during the load is caught by the next probe.
+    /// </summary>
+    IAsyncEnumerable<CatalogueSnapshot> LoadAsync(ConnectionKey connection, CancellationToken cancellationToken);
 
     /// <summary>
     /// Cheap probe used to decide whether to reload. Not <c>MAX(modify_date)</c> alone: spike S3 showed it misses drops of

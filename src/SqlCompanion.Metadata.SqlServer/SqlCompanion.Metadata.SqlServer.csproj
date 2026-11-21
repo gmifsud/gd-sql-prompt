@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Kept out of the core engine: Microsoft.Data.SqlClient needs ICU (no invariant globalization) in the host
+       process, a decision for each executable that references this provider (S3 finding F6). -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SqlCompanion.Engine.Metadata\SqlCompanion.Engine.Metadata.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="SqlCompanion.Metadata.Tests" />
+  </ItemGroup>
+</Project>

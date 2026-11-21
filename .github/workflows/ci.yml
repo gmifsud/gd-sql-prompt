@@ -28,3 +28,33 @@ jobs:
       - run: dotnet test -c Release --no-build
       - name: Analyse corpus (clean fixtures must report no errors)
         run: dotnet run -c Release --no-build --project src/SqlCompanion.Cli -- analyze tests/Corpus/acceptance/A-schema-aware-completion.sql tests/Corpus/lexical/procedure.sql tests/Corpus/lexical/literals.sql
+
+  # Metadata provider against a real SQL Server (Phase 2). The password only protects a throwaway container.
+  sqlserver-integration:
+    runs-on: ubuntu-latest
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      SA_PASSWORD: Ci-${{ github.run_id }}-Sql!
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2025-latest
+        env:
+          ACCEPT_EULA: 'Y'
+          MSSQL_PID: Developer
+          MSSQL_SA_PASSWORD: Ci-${{ github.run_id }}-Sql!
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' -b"
+          --health-interval 10s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - run: dotnet build tests/SqlCompanion.Metadata.Tests -c Release
+      - name: Metadata tests against SQL Server 2025
+        env:
+          SQLCOMPANION_TEST_SQL: Server=127.0.0.1,1433;Database=master;User Id=sa;Password=${{ env.SA_PASSWORD }};TrustServerCertificate=true
+        run: dotnet test --project tests/SqlCompanion.Metadata.Tests -c Release --no-build

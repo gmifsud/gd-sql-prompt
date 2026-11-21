@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Microsoft.Data.SqlClient refuses invariant globalization (S3 finding F6). -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SqlCompanion.Engine.Metadata\SqlCompanion.Engine.Metadata.csproj" />
+    <ProjectReference Include="..\..\src\SqlCompanion.Metadata.SqlServer\SqlCompanion.Metadata.SqlServer.csproj" />
+  </ItemGroup>
+</Project>
