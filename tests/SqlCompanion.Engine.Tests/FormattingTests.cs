@@ -86,9 +86,24 @@ public sealed class FormattingTests
             var once = SqlFormatter.Format(text, Lf);
             if (once.SkippedReason is null)
             {
-                Assert.Equal(once.Text, SqlFormatter.Format(once.Text, Lf).Text);
+                var twice = SqlFormatter.Format(once.Text, Lf).Text;
+                Assert.True(once.Text == twice, $"not idempotent.\ninput: {Show(text)}\nonce:  {Show(once.Text)}\ntwice: {Show(twice)}");
             }
         }, iter: 3_000);
+    }
+
+    [Theory]
+    [InlineData("dbo BEGIN -- c\n ( SELECT b AND GO ALL IF ALL")] // CsCheck seed 5ROj-U9pO451: a diagnostic touched different tokens after re-layout
+    [InlineData("select (select a from t\nif 1 = 1 select 2")]
+    [InlineData("select 'open\nselect 1")]
+    [InlineData("\n\n ( select 's' THEN /* c */ - ) /* c */ FROM")] // CsCheck seed dPA-dE8-s5c2: a blank line before a group's first token broke the group
+    public void BrokenStatements_ArePreservedTheSameWayOnEveryPass(string text)
+    {
+        var once = SqlFormatter.Format(text, Lf);
+        var twice = SqlFormatter.Format(once.Text, Lf);
+
+        Assert.Null(once.SkippedReason);
+        Assert.Equal(once.Text, twice.Text);
     }
 
     [Theory]
@@ -199,7 +214,13 @@ public sealed class FormattingTests
         Assert.Equal("f(a, b)", DocPrinter.Print(list, 80, "  ", "\n"));
         Assert.Equal("f(\n  a,\n  b\n)", DocPrinter.Print(list, 5, "  ", "\n"));
         Assert.Equal("x\n\ny", DocPrinter.Print(Doc.Concat(Doc.Text("x"), Doc.BlankLine, Doc.BlankLine, Doc.HardLine, Doc.Text("y")), 80, "  ", "\n"));
+
+        // A break before a group's first text starts a new line; it does not force the group itself to break.
+        var leading = Doc.Group(Doc.Concat(Doc.HardLine, Doc.Text("("), Doc.Nest(Doc.Concat(Doc.SoftLine, Doc.Text("a"))), Doc.SoftLine, Doc.Text(")")));
+        Assert.Equal("x\n(a)", DocPrinter.Print(Doc.Concat(Doc.Text("x"), leading), 80, "  ", "\n"));
     }
+
+    private static string Show(string text) => text.Replace("\r", "\\r", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal).Replace("\t", "\\t", StringComparison.Ordinal);
 
     private static string Apply(string text, IEnumerable<TextEdit> edits)
     {

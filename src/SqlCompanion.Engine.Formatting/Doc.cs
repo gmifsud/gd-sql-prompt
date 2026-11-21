@@ -198,7 +198,7 @@ public static class DocPrinter
                     break;
                 case GroupDoc group:
                     var flat = mode == Mode.Flat
-                        || Fits(new Command(indent, Mode.Flat, group.Content), stack, width - column + (pendingSpace ? -1 : 0));
+                        || Fits(new Command(indent, Mode.Flat, group.Content), stack, width - column + (pendingSpace ? -1 : 0), width, indentUnit.Length);
                     stack.Add(new Command(indent, flat ? Mode.Flat : Mode.Break, group.Content));
                     break;
                 default:
@@ -211,13 +211,17 @@ public static class DocPrinter
 
     /// <summary>
     /// Whether <paramref name="next"/>, printed flat, plus the rest of the line from <paramref name="rest"/> fits
-    /// in <paramref name="remaining"/> columns. A forced break inside <paramref name="next"/> never fits.
+    /// in <paramref name="remaining"/> columns. A forced break inside <paramref name="next"/> never fits — except
+    /// one before the group's first text (a blank line or comment preceding its first token), which only starts a
+    /// new line: the group is then measured from that line's indentation. Without this, whether a group broke
+    /// would depend on blank lines the formatter itself removes, and formatting would not be idempotent.
     /// </summary>
-    private static bool Fits(Command next, List<Command> rest, int remaining)
+    private static bool Fits(Command next, List<Command> rest, int remaining, int width, int indentWidth)
     {
         var local = new Stack<Command>();
         local.Push(next);
         var restIndex = rest.Count - 1;
+        var sawText = false;
         while (remaining >= 0)
         {
             Command command;
@@ -246,11 +250,18 @@ public static class DocPrinter
                     }
 
                     remaining -= text.FlatWidth;
+                    sawText |= text.FlatWidth > 0;
                     break;
                 case SpaceDoc:
                     remaining--;
                     break;
                 case LineDoc line:
+                    if (!fromRest && !sawText && line.Kind is LineKind.Hard or LineKind.Blank)
+                    {
+                        remaining = width - command.Indent * indentWidth; // a leading break: the group starts on a fresh line
+                        break;
+                    }
+
                     if (command.Mode == Mode.Break || line.Kind is LineKind.Hard or LineKind.Blank)
                     {
                         return fromRest || command.Mode == Mode.Break;

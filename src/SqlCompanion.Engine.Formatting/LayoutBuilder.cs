@@ -61,15 +61,19 @@ internal sealed class LayoutBuilder
             _index[_tokens[i]] = i;
         }
 
-        // Tokens are in position order: binary-search the first token a diagnostic can touch, O(D log N + touched).
+        // A diagnostic belongs to the tokens whose text it overlaps; one that covers no token text (zero width, or
+        // only whitespace) belongs to the tokens on either side. Both depend only on token order, never on the
+        // whitespace the formatter changes, so the same statements are preserved on every pass (idempotence).
+        // Tokens are in position order: binary search, O(D log N + touched).
         _hasDiagnostic = new bool[_tokens.Length];
         foreach (var diagnostic in tree.Diagnostics)
         {
+            var (start, end) = (diagnostic.Span.Start, diagnostic.Span.End);
             int low = 0, high = _tokens.Length - 1;
             while (low < high)
             {
                 var mid = (low + high) / 2;
-                if (_tokens[mid].FullSpan.End < diagnostic.Span.Start)
+                if (_tokens[mid].Span.End <= start)
                 {
                     low = mid + 1;
                 }
@@ -79,11 +83,22 @@ internal sealed class LayoutBuilder
                 }
             }
 
-            for (var i = low; i < _tokens.Length && _tokens[i].FullSpan.Start <= diagnostic.Span.End; i++)
+            var overlapped = false;
+            for (var i = low; i < _tokens.Length && _tokens[i].Position < end; i++)
             {
-                if (_tokens[i].FullSpan.End >= diagnostic.Span.Start)
+                if (_tokens[i].Span.Length > 0 && _tokens[i].Span.End > start)
                 {
                     _hasDiagnostic[i] = true;
+                    overlapped = true;
+                }
+            }
+
+            if (!overlapped)
+            {
+                _hasDiagnostic[low] = true; // the token at or after the diagnostic
+                if (low > 0)
+                {
+                    _hasDiagnostic[low - 1] = true; // and the one before it
                 }
             }
         }
