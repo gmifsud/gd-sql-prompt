@@ -20,6 +20,7 @@ text ──► SyntaxTree.Parse ──► LayoutBuilder ──► Doc ──► 
 | `LayoutBuilder` | CST → `Doc`. Emits every token once, in order, with its comments; chooses separators |
 | `SqlFormatter` | Layout, line endings, final newline; verification; edit computation |
 | `SqlFormattingService` | `IFormattingService` for the LSP (document and range; editor tab settings override the profile) |
+| SSMS extension | *Format SQL* (Ctrl+K, Ctrl+Y) sends the exact editor snapshot over LSP, converts the edits to offsets with the engine's line rules, and applies them in one undo step only if the buffer is unchanged (`spikes/S1.SsmsHost/EditorCommands.cs`) |
 | `StyleProfile` | Options and built-in profiles |
 
 ## Layout rules (default profile)

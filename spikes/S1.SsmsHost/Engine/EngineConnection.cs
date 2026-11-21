@@ -58,6 +58,42 @@ public sealed class EngineCompletionItem
 }
 
 /// <summary>Text of a document at one moment, plus an opaque host object (the editor snapshot) to map results back.</summary>
+/// <summary>A replacement of <see cref="Length"/> characters at <see cref="Start"/>, in the text that was formatted.</summary>
+public sealed class EngineTextEdit
+{
+    public EngineTextEdit(int start, int length, string newText)
+    {
+        Start = start;
+        Length = length;
+        NewText = newText;
+    }
+
+    public int Start { get; }
+
+    public int Length { get; }
+
+    public string NewText { get; }
+}
+
+/// <summary>Formatting edits for one exact document text, identified by its <see cref="Tag"/> (the editor snapshot).</summary>
+public sealed class EngineFormatResult
+{
+    public EngineFormatResult(object? tag, IReadOnlyList<EngineTextEdit> edits, string? error)
+    {
+        Tag = tag;
+        Edits = edits;
+        Error = error;
+    }
+
+    public object? Tag { get; }
+
+    /// <summary>Non-overlapping, in document order; offsets refer to the formatted text.</summary>
+    public IReadOnlyList<EngineTextEdit> Edits { get; }
+
+    /// <summary>Why no edits could be obtained (engine down, timeout); null on success, including "nothing to change".</summary>
+    public string? Error { get; }
+}
+
 public sealed class DocumentText
 {
     public DocumentText(string text, object? tag)
@@ -486,7 +522,7 @@ public sealed class EngineConnection : IDisposable
         })).ConfigureAwait(false);
     }
 
-    private async Task SendChangeAsync(OpenDocument document)
+    private async Task SendChangeAsync(OpenDocument document, DocumentText? exactText = null)
     {
         lock (_gate)
         {
@@ -497,7 +533,7 @@ public sealed class EngineConnection : IDisposable
         }
 
         document.Dirty = false;
-        var text = document.Capture();
+        var text = exactText ?? document.Capture();
         var version = document.Record(text.Tag);
         await SendAsync(rpc => rpc.NotifyWithParameterObjectAsync("textDocument/didChange", new
         {
@@ -576,6 +612,122 @@ public sealed class EngineConnection : IDisposable
         {
             return Array.Empty<EngineCompletionItem>();
         }
+    }
+
+    /// <summary>
+    /// Formats <paramref name="text"/> — the exact editor snapshot the caller will edit — or the
+    /// [<paramref name="rangeStart"/>, <paramref name="rangeEnd"/>) part of it. The text is sent first, so the engine
+    /// formats precisely that snapshot (the server processes messages in order); the result carries its tag so the
+    /// caller can refuse to apply edits to a buffer that changed meanwhile. Edits come back as absolute offsets,
+    /// converted with the engine's own line rules (\r\n, \n, \r), independent of how the editor counts lines.
+    /// </summary>
+    public async Task<EngineFormatResult> FormatAsync(
+        string uri, DocumentText text, int? rangeStart, int? rangeEnd, int tabSize, bool insertSpaces, CancellationToken cancellationToken)
+    {
+        OpenDocument? document;
+        JsonRpc? rpc;
+        Task ready;
+        lock (_gate)
+        {
+            _documents.TryGetValue(uri, out document);
+            (rpc, ready) = (_rpc, _ready);
+        }
+
+        if (document is null || rpc is null)
+        {
+            return new EngineFormatResult(text.Tag, Array.Empty<EngineTextEdit>(), "the engine is not running or the document is not tracked");
+        }
+
+        try
+        {
+            document.Debounce?.Change(Timeout.Infinite, Timeout.Infinite);
+            await SendChangeAsync(document, text).ConfigureAwait(false);
+            await ready.ConfigureAwait(false);
+
+            var lineStarts = LineStarts(text.Text);
+            var options = new { tabSize, insertSpaces };
+            JToken? result;
+            if (rangeStart is { } start && rangeEnd is { } end)
+            {
+                result = await rpc.InvokeWithParameterObjectAsync<JToken>(
+                    "textDocument/rangeFormatting",
+                    new { textDocument = new { uri }, range = new { start = Position(lineStarts, start), end = Position(lineStarts, end) }, options },
+                    cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                result = await rpc.InvokeWithParameterObjectAsync<JToken>(
+                    "textDocument/formatting", new { textDocument = new { uri }, options }, cancellationToken).ConfigureAwait(false);
+            }
+
+            var edits = new List<EngineTextEdit>();
+            foreach (var edit in result as JArray ?? new JArray())
+            {
+                var from = Offset(lineStarts, text.Text.Length, edit["range"]?["start"]);
+                var to = Offset(lineStarts, text.Text.Length, edit["range"]?["end"]);
+                if (from < 0 || to < from)
+                {
+                    return new EngineFormatResult(text.Tag, Array.Empty<EngineTextEdit>(), "the engine returned an edit outside the document");
+                }
+
+                edits.Add(new EngineTextEdit(from, to - from, edit.Value<string>("newText") ?? string.Empty));
+            }
+
+            edits.Sort((a, b) => a.Start.CompareTo(b.Start));
+            return new EngineFormatResult(text.Tag, edits, null);
+        }
+        catch (OperationCanceledException)
+        {
+            return new EngineFormatResult(text.Tag, Array.Empty<EngineTextEdit>(), "timed out or cancelled");
+        }
+        catch (Exception exception) when (exception is ConnectionLostException or ObjectDisposedException or RemoteInvocationException or System.IO.IOException)
+        {
+            return new EngineFormatResult(text.Tag, Array.Empty<EngineTextEdit>(), "the engine connection failed: " + exception.GetType().Name);
+        }
+    }
+
+    /// <summary>Line start offsets, with the engine's line breaks: \r\n, \n or \r.</summary>
+    internal static List<int> LineStarts(string text)
+    {
+        var starts = new List<int> { 0 };
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '\r')
+            {
+                if (i + 1 < text.Length && text[i + 1] == '\n')
+                {
+                    i++;
+                }
+
+                starts.Add(i + 1);
+            }
+            else if (text[i] == '\n')
+            {
+                starts.Add(i + 1);
+            }
+        }
+
+        return starts;
+    }
+
+    private static object Position(List<int> lineStarts, int offset)
+    {
+        var index = lineStarts.BinarySearch(offset);
+        var line = index >= 0 ? index : ~index - 1;
+        return new { line, character = offset - lineStarts[line] };
+    }
+
+    private static int Offset(List<int> lineStarts, int length, JToken? position)
+    {
+        var line = position?.Value<int?>("line") ?? -1;
+        var character = position?.Value<int?>("character") ?? -1;
+        if (line < 0 || character < 0 || line >= lineStarts.Count)
+        {
+            return -1;
+        }
+
+        var offset = lineStarts[line] + character;
+        return offset <= length ? offset : -1;
     }
 
     private void OnPublishDiagnostics(JToken parameters)

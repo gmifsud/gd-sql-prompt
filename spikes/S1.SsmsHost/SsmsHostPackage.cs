@@ -19,7 +19,7 @@ namespace SqlCompanion.Spikes.S1;
 /// </summary>
 [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
 [Guid(PackageGuidString)]
-[ProvideMenuResource("Menus.ctmenu", 2)] // bumped so SSMS re-merges menus and default key bindings
+[ProvideMenuResource("Menus.ctmenu", 3)] // bumped so SSMS re-merges menus and default key bindings
 [ProvideAutoLoad(VSConstants.UICONTEXT.ShellInitialized_string, PackageAutoLoadFlags.BackgroundLoad)]
 public sealed class SsmsHostPackage : AsyncPackage
 {
@@ -29,7 +29,7 @@ public sealed class SsmsHostPackage : AsyncPackage
     private static readonly Guid OutputPaneGuid = new("a3549f22-3a25-4660-afe4-9a3bdd6db1a8");
     private const int DiagnosticsCommandId = 0x0100;
     private const int CompletionModeCommandId = 0x0101;
-    private const int UppercaseSelectionCommandId = 0x0102;
+    private const int FormatSqlCommandId = 0x0102;
 
     private string _hostDescription = "(not captured)";
     private CompletionModeController? _modeController;
@@ -62,8 +62,8 @@ public sealed class SsmsHostPackage : AsyncPackage
         {
             commands.AddCommand(new MenuCommand(OnDiagnostics, new CommandID(CommandSet, DiagnosticsCommandId)));
             commands.AddCommand(new MenuCommand(OnCycleCompletionMode, new CommandID(CommandSet, CompletionModeCommandId)));
-            commands.AddCommand(new MenuCommand(OnUppercaseSelection, new CommandID(CommandSet, UppercaseSelectionCommandId)));
-            SpikeLog.Info($"Commands registered: Tools > SQL Companion: S1 diagnostics / completion mode (current: {CompletionModeSettings.Mode}) / uppercase selection.");
+            commands.AddCommand(new MenuCommand(OnFormatSql, new CommandID(CommandSet, FormatSqlCommandId)));
+            SpikeLog.Info($"Commands registered: Tools > SQL Companion: S1 diagnostics / completion mode (current: {CompletionModeSettings.Mode}) / format SQL.");
         }
         else
         {
@@ -160,19 +160,23 @@ public sealed class SsmsHostPackage : AsyncPackage
         VsShellUtilities.ShowMessageBox(this, message, "SQL Companion - completion mode", OLEMSGICON.OLEMSGICON_INFO, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
     }
 
-    /// <summary>Step 2 (write) and step 4 (key binding): replaces the selection in one edit; Ctrl+Z must undo it in one step.</summary>
-    private void OnUppercaseSelection(object sender, EventArgs e)
+    /// <summary>Format SQL (Ctrl+K, Ctrl+Y): selection or document, through the engine; one undo step.</summary>
+    private void OnFormatSql(object sender, EventArgs e)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
-        var (ok, message) = SelectionWriter.UppercaseSelection(this);
-        SpikeLog.Info(message);
-        if (ok && GetService(typeof(EnvDTE.DTE)) is EnvDTE.DTE dte)
+        _ = JoinableTaskFactory.RunAsync(async () =>
         {
-            dte.StatusBar.Text = message;
-            return;
-        }
+            var (ok, message) = await SqlFormatCommand.RunAsync(this, JoinableTaskFactory);
+            await JoinableTaskFactory.SwitchToMainThreadAsync();
+            SpikeLog.Info(message);
+            if (ok && GetService(typeof(EnvDTE.DTE)) is EnvDTE.DTE dte)
+            {
+                dte.StatusBar.Text = message;
+                return;
+            }
 
-        VsShellUtilities.ShowMessageBox(this, message, "SQL Companion - uppercase selection", OLEMSGICON.OLEMSGICON_INFO, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
+            VsShellUtilities.ShowMessageBox(this, message, "SQL Companion - format", OLEMSGICON.OLEMSGICON_INFO, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
+        });
     }
 
     private void OnDiagnostics(object sender, EventArgs e)

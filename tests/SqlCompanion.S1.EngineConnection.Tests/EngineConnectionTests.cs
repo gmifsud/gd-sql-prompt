@@ -160,6 +160,62 @@ public sealed class EngineConnectionTests : IDisposable
         Assert.True(process.WaitForExit(5000));
     }
 
+    [Theory]
+    [InlineData("select a,b from t where x=1\r\n")]
+    [InlineData("select a from t\nselect   b from u\n")]
+    [InlineData("select a\rfrom t\rwhere x=1")] // lone CR line breaks: offsets use the engine's own line rules
+    [InlineData("if 1=1 begin select 1 end")]
+    public async Task Format_EditsReproduceTheEngineFormatterOutput(string text)
+    {
+        _text = "SELECT 1";
+        _engine.Open(Uri, Capture);
+        Next();
+
+        var result = await _engine.FormatAsync(Uri, new DocumentText(text, "snapshot-7"), null, null, 4, true, TestContext.Current.CancellationToken);
+
+        Assert.Null(result.Error);
+        Assert.Equal("snapshot-7", result.Tag); // the caller applies edits only to this snapshot
+        Assert.Equal(
+            Engine.Formatting.SqlFormatter.Format(text, Engine.Formatting.StyleProfile.Default).Text,
+            Apply(text, result.Edits));
+    }
+
+    [Fact]
+    public async Task FormatRange_TouchesOnlyTheSelectedLines_AndHonoursEditorTabs()
+    {
+        _text = "SELECT 1";
+        _engine.Open(Uri, Capture);
+        Next();
+        const string text = "select a from t\nif 1=1 begin select 2 end\nselect c from v\n";
+        var start = text.IndexOf("if", StringComparison.Ordinal);
+
+        var result = await _engine.FormatAsync(Uri, new DocumentText(text, 1), start, start + 2, 4, insertSpaces: false, TestContext.Current.CancellationToken);
+        var formatted = Apply(text, result.Edits);
+
+        Assert.Null(result.Error);
+        Assert.StartsWith("select a from t\nIF 1 = 1\nBEGIN\n\tSELECT 2\nEND\nselect c from v\n", formatted, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Format_ForUntrackedDocument_ReportsAnError()
+    {
+        var result = await _engine.FormatAsync("file:///nowhere.sql", new DocumentText("select 1", 1), null, null, 4, true, TestContext.Current.CancellationToken);
+
+        Assert.NotNull(result.Error);
+        Assert.Empty(result.Edits);
+    }
+
+    private static string Apply(string text, IReadOnlyList<EngineTextEdit> edits)
+    {
+        var builder = new System.Text.StringBuilder(text);
+        foreach (var edit in edits.OrderByDescending(e => e.Start))
+        {
+            builder.Remove(edit.Start, edit.Length).Insert(edit.Start, edit.NewText);
+        }
+
+        return builder.ToString();
+    }
+
     public void Dispose()
     {
         _engine.Dispose();
