@@ -46,7 +46,7 @@ public sealed record CompletionContext(CompletionClause Clause, ImmutableArray<S
 /// </remarks>
 public static class CompletionContextResolver
 {
-    private static bool IsScope(SyntaxKind kind) => kind is
+    internal static bool IsScope(SyntaxKind kind) => kind is
         SyntaxKind.QuerySpecification or
         SyntaxKind.UpdateStatement or
         SyntaxKind.DeleteStatement or
@@ -341,7 +341,7 @@ public static class CompletionContextResolver
         return (joinWord ?? keywords.LastOrDefault() ?? join.FirstToken).Span.End;
     }
 
-    private static ImmutableArray<SourceBinding> ScopeSources(SyntaxNode scope)
+    internal static ImmutableArray<SourceBinding> ScopeSources(SyntaxNode scope)
     {
         var targets = TargetSources(scope);
         var fromSources = scope
@@ -406,7 +406,7 @@ public static class CompletionContextResolver
     /// Positional name parts. Empty parts are kept: <c>msdb..backupset</c> is database <c>msdb</c>, default
     /// schema, table <c>backupset</c> — not schema <c>msdb</c>. A trailing dot while typing adds no part.
     /// </summary>
-    private static List<string> NameParts(SyntaxNode multipartName)
+    internal static List<string> NameParts(SyntaxNode multipartName)
     {
         var parts = new List<string> { string.Empty };
         foreach (var token in multipartName.ChildTokens())

@@ -35,63 +35,69 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues) : IComp
     {
         ArgumentNullException.ThrowIfNull(document);
         var baseline = await _keywords.GetCompletionsAsync(document, position, cancellationToken).ConfigureAwait(false);
-        var catalogue = catalogues.GetCatalogue(document.Uri);
-        if (catalogue is null || baseline.Items.IsEmpty)
+        if (baseline.Items.IsEmpty)
         {
-            return baseline; // no connection yet, or inside a literal or comment (the keyword list is otherwise never empty)
+            return baseline; // inside a literal or comment (the keyword list is otherwise never empty)
         }
 
+        // Without a connection the binder still knows what the document declares: CTEs, derived tables, table variables, temp tables.
+        var catalogue = catalogues.GetCatalogue(document.Uri);
         var tree = SyntaxTree.Parse(document.Text);
-        var incomplete = catalogue.Completeness != CatalogueCompleteness.Complete;
+        var binder = new ScopeBinder(tree, catalogue);
+        var context = CompletionContextResolver.Resolve(tree, position);
+        var incomplete = catalogue is { Completeness: not CatalogueCompleteness.Complete };
         var qualifier = QualifierBefore(tree, position);
         if (qualifier is not null)
         {
-            return new CompletionResult(Qualified(catalogue, CompletionContextResolver.Resolve(tree, position), qualifier, position), incomplete);
+            return new CompletionResult(Qualified(catalogue, binder, context, qualifier, position), incomplete);
         }
 
         var items = new List<CompletionItem>();
-        var context = CompletionContextResolver.Resolve(tree, position);
         if (IsAfterExec(tree, position))
         {
-            items.AddRange(Objects(catalogue, o => o.Kind == DbObjectKind.Procedure));
+            items.AddRange(catalogue is null ? [] : Objects(catalogue, o => o.Kind == DbObjectKind.Procedure));
         }
         else if (context.Clause == CompletionClause.TableReference)
         {
-            items.AddRange(catalogue.Schemas.Select(s => new CompletionItem(Quote(s), CompletionItemKind.Schema, "schema")));
-            items.AddRange(Objects(catalogue, IsRowSource));
+            items.AddRange(binder.CteNamesAt(position).Select(n => new CompletionItem(Quote(n), CompletionItemKind.Table, "common table expression")));
+            items.AddRange(binder.TempTableNames().Select(n => new CompletionItem(n, CompletionItemKind.Table, "temp table")));
+            if (catalogue is not null)
+            {
+                items.AddRange(catalogue.Schemas.Select(s => new CompletionItem(Quote(s), CompletionItemKind.Schema, "schema")));
+                items.AddRange(Objects(catalogue, IsRowSource));
+            }
         }
         else if (context.Clause is not (CompletionClause.None or CompletionClause.Values))
         {
-            foreach (var source in context.Sources)
+            foreach (var source in binder.VisibleSources(context))
             {
                 items.Add(new CompletionItem(Quote(source.ExposedName), CompletionItemKind.Table, source.Descriptor));
-                if (Lookup(catalogue, source.Descriptor) is { } table)
-                {
-                    items.AddRange(table.Columns.Select(c => Column(c, source.ExposedName)));
-                }
+                items.AddRange((binder.ColumnsOf(source) ?? []).Select(c => Column(c, source.ExposedName)));
             }
         }
 
         return new CompletionResult([.. items, .. baseline.Items], incomplete);
     }
 
-    private static ImmutableArray<CompletionItem> Qualified(CatalogueSnapshot catalogue, CompletionContext context, IReadOnlyList<string> qualifier, int position)
+    private static ImmutableArray<CompletionItem> Qualified(
+        CatalogueSnapshot? catalogue, ScopeBinder binder, CompletionContext context, IReadOnlyList<string> qualifier, int position)
     {
         var last = qualifier[^1];
         if (qualifier.Count == 1)
         {
             var tablePosition = context.Clause == CompletionClause.TableReference;
-            var schema = catalogue.Schemas.FirstOrDefault(s => string.Equals(s, last, StringComparison.OrdinalIgnoreCase));
+            var schema = catalogue?.Schemas.FirstOrDefault(s => string.Equals(s, last, StringComparison.OrdinalIgnoreCase));
 
-            // A source never qualifies itself: the one being typed (FROM sales.▌) is not an alias.
-            var source = context.Sources.FirstOrDefault(s =>
+            // A source never qualifies itself: the one being typed (FROM sales.▌) is not an alias. Outer query blocks
+            // are searched too (correlated subqueries).
+            var source = binder.VisibleSources(context).FirstOrDefault(s =>
                 string.Equals(s.ExposedName, last, StringComparison.OrdinalIgnoreCase) && !(position >= s.Span.Start && position <= s.Span.End));
             if (source is not null && !(tablePosition && schema is not null))
             {
-                return Lookup(catalogue, source.Descriptor) is { } table ? [.. table.Columns.Select(c => Column(c, source.ExposedName))] : [];
+                return [.. (binder.ColumnsOf(source) ?? []).Select(c => Column(c, source.ExposedName))];
             }
 
-            if (schema is not null)
+            if (catalogue is not null && schema is not null)
             {
                 Func<DbObject, bool> filter = tablePosition ? IsRowSource : _ => true;
                 return [.. catalogue.Objects
@@ -101,8 +107,13 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues) : IComp
         }
 
         // schema.table. or table. without an alias: that object's columns.
+        if (catalogue is null)
+        {
+            return [];
+        }
+
         var named = qualifier.Count >= 2 ? Find(catalogue, qualifier[^2], last) : ResolveOnePart(catalogue, last);
-        return named is null ? [] : [.. named.Columns.Select(c => Column(c, named.Name))];
+        return named is null ? [] : [.. named.Columns.Select(c => Column(new BoundColumn(c.Name, c.DataType, c.IsNullable), named.Name))];
     }
 
     private static IEnumerable<CompletionItem> Objects(CatalogueSnapshot catalogue, Func<DbObject, bool> filter)
@@ -130,8 +141,17 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues) : IComp
         return new CompletionItem(label, kind, detail);
     }
 
-    private static CompletionItem Column(DbColumn column, string source) =>
-        new(Quote(column.Name), CompletionItemKind.Column, $"{source}.{column.Name} {column.DataType}{(column.IsNullable ? " NULL" : " NOT NULL")}");
+    private static CompletionItem Column(BoundColumn column, string source)
+    {
+        var nullability = column.IsNullable switch
+        {
+            true => " NULL",
+            false => " NOT NULL",
+            null => string.Empty,
+        };
+        var type = column.DataType is null ? string.Empty : " " + column.DataType;
+        return new(Quote(column.Name), CompletionItemKind.Column, $"{source}.{column.Name}{type}{nullability}");
+    }
 
     private static bool IsRowSource(DbObject item) =>
         item.Kind is DbObjectKind.Table or DbObjectKind.View or DbObjectKind.TableValuedFunction or DbObjectKind.Synonym;

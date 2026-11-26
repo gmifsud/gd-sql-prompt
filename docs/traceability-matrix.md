@@ -7,7 +7,7 @@ Status values: `not-started` · `spike` · `in-progress` · `done` · `won't-do`
 
 | Reference feature | Reference doc / version | Reference host | Availability | Our requirement ID | Our target host | Our acceptance test | Status | Known limitation |
 |---|---|---|---|---|---|---|---|---|
-| Column completion via alias | SQL Prompt docs (current) | SSMS, VS | standard | CMP-003 | All | Scenario A | in-progress | Catalogue tables and views; derived tables and CTE columns await the binder; Windows authentication only (S5) |
+| Column completion via alias | SQL Prompt docs (current) | SSMS, VS | standard | CMP-003 | All | Scenario A | in-progress | Catalogue tables and views, derived tables, CTEs, table variables, temp tables, correlated subqueries ([binder](binder.md)); Windows authentication only (S5) |
 | Join condition suggestion | SQL Prompt docs (current) | SSMS, VS | standard | CMP-008 | All | Scenario B | not-started | — |
 | Format with style | SQL Prompt docs (current) | SSMS, VS | standard | FMT-001, FMT-009 | All + CLI | Scenario C | in-progress | Document, range and CLI; 4 built-in profiles. DDL preserved, not reflowed; only reserved keywords cased ([design](formatter.md)) |
 | Find unused variables and parameters | SQL Prompt 8 docs | SSMS, VS | standard | ANA-004 | All | TBD | not-started | — |

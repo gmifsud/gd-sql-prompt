@@ -54,7 +54,7 @@ Status (2026-11-04): **formatter v0.1 delivered** ([design](formatter.md), [ADR-
 
 ### Phase 2 — Metadata, binder, completion over LSP
 
-Status (2026-11-21): **metadata provider and catalogue cache delivered** ([design](metadata.md)) — SQL Server provider, connection-scoped cache with the S3 staleness token, objects-first publication, failure isolation; integration-tested against SQL Server 2025 in CI. Schema-aware completion (CMP-002 objects, CMP-003 columns incl. alias qualification) live in the LSP and the SSMS extension for Windows-authenticated connections. Next: SQLite persistence, scope-graph binder (derived tables, CTE columns), S5 credentials.
+Status (2026-11-21): **metadata provider and catalogue cache delivered** ([design](metadata.md)) — SQL Server provider, connection-scoped cache with the S3 staleness token, objects-first publication, failure isolation; integration-tested against SQL Server 2025 in CI. Schema-aware completion (CMP-002 objects, CMP-003 columns incl. alias qualification) live in the LSP and the SSMS extension for Windows-authenticated connections. Scope-graph binder ([design](binder.md)): columns of derived tables, CTEs, table variables, temp tables, `APPLY` functions and correlated outer queries. Next: shared syntax tree per document version, SQLite persistence, ANA-002, S5 credentials.
 
 Scope: provider abstraction + SQL Server/Azure SQL provider · connection-scoped catalogue with SQLite persistence · scope-graph binder · CMP-001–005, 013 · ANA-002 · SNP-001–004 · VS Code thin LSP client (development harness).
 

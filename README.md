@@ -13,7 +13,7 @@ A T-SQL developer productivity platform — schema-aware completion, formatting,
 |---|---|
 | Lossless, error-tolerant lexer | Implemented; round-trip invariant property-tested |
 | Tolerant parser (CST) | Implemented for the high-traffic subset; spike S2 passed ([report](docs/spikes/S2-parser-recovery.md)) |
-| Completion context resolver | Clause + in-scope sources at a caret (seed of the Phase 2 binder) |
+| Completion context resolver + binder | Clause and in-scope sources at a caret; scope-graph binder for derived tables, CTEs, table variables, temp tables, correlated subqueries ([binder](docs/binder.md)) |
 | Engine service contracts | Defined (`IDiagnosticService`, `IFormattingService`, `ICompletionService`) |
 | LSP server (stdio) | initialise / sync / diagnostics / completion / formatting / shutdown |
 | CLI | `lex`, `analyze`, `format` |
