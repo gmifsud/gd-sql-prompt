@@ -195,6 +195,7 @@ public sealed class EngineConnection : IDisposable
     private JsonRpc? _rpc;
     private JobObject? _job;
     private Task _ready = Task.CompletedTask;
+    private string? _serverVersion;
     private int _generation;
     private bool _disposed;
     private bool _failed;
@@ -228,6 +229,18 @@ public sealed class EngineConnection : IDisposable
                 {
                     return null;
                 }
+            }
+        }
+    }
+
+    /// <summary>The running engine's <c>serverInfo.version</c> from the LSP handshake; null until it completes.</summary>
+    public string? ServerVersion
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _serverVersion;
             }
         }
     }
@@ -438,11 +451,20 @@ public sealed class EngineConnection : IDisposable
     {
         try
         {
-            await rpc.InvokeWithParameterObjectAsync<JToken>("initialize", new { processId = Process.GetCurrentProcess().Id, rootUri = (string?)null, capabilities = new { } })
+            var result = await rpc.InvokeWithParameterObjectAsync<JToken>("initialize", new { processId = Process.GetCurrentProcess().Id, rootUri = (string?)null, capabilities = new { } })
                 .ConfigureAwait(false);
+            var version = result?.SelectToken("serverInfo.version")?.ToString();
+            lock (_gate)
+            {
+                if (generation == _generation)
+                {
+                    _serverVersion = version;
+                }
+            }
+
             await rpc.NotifyWithParameterObjectAsync("initialized", new { }).ConfigureAwait(false);
             initialized.TrySetResult(true);
-            _log($"Engine ready (LSP handshake complete, generation {generation}).");
+            _log($"Engine ready (LSP handshake complete, generation {generation}, sqlwc-lsp {version ?? "version unknown"}).");
         }
         catch (Exception exception) when (exception is ConnectionLostException or ObjectDisposedException or RemoteInvocationException)
         {

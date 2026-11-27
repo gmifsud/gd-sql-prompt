@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
 using System.Text.Json;
 using SqlCompanion.Engine;
 using StreamJsonRpc;
@@ -28,6 +29,12 @@ public sealed class LanguageServer(
     /// <summary>Completes with the process exit code once the client sends <c>exit</c>.</summary>
     public Task<int> ExitCode => _exit.Task;
 
+    /// <summary>The informational version, <c>1.0.0+&lt;commit&gt;</c>: hosts show it so a stale engine is visible.</summary>
+    internal static string BuildVersion { get; } =
+        typeof(LanguageServer).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+        ?? typeof(LanguageServer).Assembly.GetName().Version?.ToString()
+        ?? "unknown";
+
     [SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "JSON-RPC target methods are discovered as instance members.")]
     [JsonRpcMethod("initialize", UseSingleObjectParameterDeserialization = true)]
     public object Initialize(JsonElement parameters) => new
@@ -39,7 +46,7 @@ public sealed class LanguageServer(
             documentFormattingProvider = true,
             documentRangeFormattingProvider = true,
         },
-        serverInfo = new { name = "sqlwc-lsp", version = typeof(LanguageServer).Assembly.GetName().Version?.ToString() },
+        serverInfo = new { name = "sqlwc-lsp", version = BuildVersion },
     };
 
     [SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "JSON-RPC target methods are discovered as instance members.")]

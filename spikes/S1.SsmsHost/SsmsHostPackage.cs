@@ -47,7 +47,7 @@ public sealed class SsmsHostPackage : AsyncPackage
         }
 
         _hostDescription = await DescribeHostAsync();
-        SpikeLog.Info("Package loaded. " + _hostDescription);
+        SpikeLog.Info($"Package loaded: SQL Companion {BuildInfo.Extension}. {_hostDescription}");
 
         if (await GetServiceAsync(typeof(SComponentModel)) is IComponentModel componentModel)
         {
@@ -161,6 +161,20 @@ public sealed class SsmsHostPackage : AsyncPackage
         VsShellUtilities.ShowMessageBox(this, message, "SQL Companion - completion mode", OLEMSGICON.OLEMSGICON_INFO, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
     }
 
+    /// <summary>The running engine's build; a commit differing from the extension's means a stale engine is answering.</summary>
+    private static string DescribeEngineBuild()
+    {
+        var version = EngineHost.IsCreated ? EngineHost.Engine.ServerVersion : null;
+        if (version is null)
+        {
+            return "engine not running yet (open a query window)";
+        }
+
+        var engineCommit = BuildInfo.ShortCommit(version);
+        var match = engineCommit == BuildInfo.Commit ? "same build" : $"MISMATCH: extension is {BuildInfo.Commit}";
+        return $"engine sqlwc-lsp {version.Split('+')[0]} (commit {engineCommit}, {match})";
+    }
+
     /// <summary>The active query window's connection and the engine's catalogue for it; names omitted from the log variant.</summary>
     private (string Full, string Redacted) DescribeCatalogue(EnvDTE.DTE? dte)
     {
@@ -243,6 +257,7 @@ public sealed class SsmsHostPackage : AsyncPackage
         var (catalogue, catalogueRedacted) = DescribeCatalogue(dte);
 
         string Summary(bool redact) =>
+            $"SQL Companion {BuildInfo.Extension} · {DescribeEngineBuild()}{Environment.NewLine}{Environment.NewLine}" +
             $"Host: {_hostDescription}{Environment.NewLine}{Environment.NewLine}" +
             $"Completion mode: {CompletionModeSettings.Mode} · SSMS IntelliSense (active window): {ssmsIntelliSense} · {_modeController?.Status ?? "mode controller unavailable"}{Environment.NewLine}" +
             $"SSMS IntelliSense commands:{Environment.NewLine}{intelliSenseCommands}{Environment.NewLine}{Environment.NewLine}" +

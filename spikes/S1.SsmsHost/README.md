@@ -6,6 +6,7 @@ Prototype for the [S1 protocol](../../docs/spikes/S1-ssms-host.md). **Not for pr
 |---|---|---|
 | 1 | 0.1.0 | Loads into SSMS 22 (SSMS 21 dropped by ADR-0005), logs host facts and editor content types, adds **Tools → SQL Companion: S1 diagnostics** |
 | 2 | 0.2.0 | Runs the engine (`sqlwc-lsp`, .NET 10) **out of process** and shows its diagnostics as squiggles in query windows; restarts it if it dies |
+| 9c | 0.9.2 | *S1 diagnostics* opens with the installed extension version and commit, and the running engine's build (flags a mismatch) |
 | 9b | 0.9.1 | Engine binder: columns of derived tables, CTEs, table variables, temp tables and outer queries in correlated subqueries — also without a connection |
 | 9 | 0.9.0 | **Schema-aware completion** (Replace mode): tables, views, functions and procedures from the query window's database; columns of the tables in scope, after `alias.` too. Windows authentication only for now |
 | 8 | 0.8.0 | **Format SQL** (*Tools → SQL Companion: Format SQL*, **Ctrl+K, Ctrl+Y**): the selection, or the whole window when nothing is selected, through the engine's formatter; one undo step; editor tab settings honoured; never applied if the query changed meanwhile |

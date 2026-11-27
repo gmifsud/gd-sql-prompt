@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Reflection;
 using SqlCompanion.Server.Lsp;
 using SqlCompanion.Spikes.S1.Engine;
 
@@ -53,6 +54,20 @@ public sealed class EngineConnectionTests : IDisposable
         Assert.Equal(1, published.Tag);
         var diagnostic = Assert.Single(published.Diagnostics);
         Assert.Equal(("SQLC0001", 0, 7, 0, 12), (diagnostic.Code, diagnostic.StartLine, diagnostic.StartCharacter, diagnostic.EndLine, diagnostic.EndCharacter));
+    }
+
+    [Fact]
+    public void Handshake_CapturesTheEnginesBuild_IncludingItsCommit()
+    {
+        Assert.Null(_engine.ServerVersion);
+        _text = "SELECT 1";
+        _engine.Open(Uri, Capture);
+        Next();
+
+        var expected = typeof(LanguageServer).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
+        Assert.Equal(expected, _engine.ServerVersion);
+        Assert.Contains('+', expected); // the SDK stamps the commit: what the SSMS diagnostics dialog compares
+        Assert.Contains(_log, line => line.Contains($"sqlwc-lsp {expected}", StringComparison.Ordinal));
     }
 
     [Fact]
