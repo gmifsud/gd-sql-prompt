@@ -42,7 +42,7 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues) : IComp
 
         // Without a connection the binder still knows what the document declares: CTEs, derived tables, table variables, temp tables.
         var catalogue = catalogues.GetCatalogue(document.Uri);
-        var tree = SyntaxTree.Parse(document.Text);
+        var tree = SyntaxTree.ParseShared(document.Text);
         var binder = new ScopeBinder(tree, catalogue);
         var context = CompletionContextResolver.Resolve(tree, position);
         var incomplete = catalogue is { Completeness: not CatalogueCompleteness.Complete };

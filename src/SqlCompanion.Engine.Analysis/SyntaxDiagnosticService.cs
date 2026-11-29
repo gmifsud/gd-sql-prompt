@@ -13,6 +13,6 @@ public sealed class SyntaxDiagnosticService : IDiagnosticService
     {
         ArgumentNullException.ThrowIfNull(document);
         cancellationToken.ThrowIfCancellationRequested();
-        return ValueTask.FromResult(Lexer.Lex(document.Text).Diagnostics);
+        return ValueTask.FromResult(SyntaxTree.ParseShared(document.Text).Lex.Diagnostics);
     }
 }

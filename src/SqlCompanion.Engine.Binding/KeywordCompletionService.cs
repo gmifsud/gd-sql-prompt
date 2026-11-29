@@ -22,7 +22,7 @@ public sealed class KeywordCompletionService : ICompletionService
         ArgumentNullException.ThrowIfNull(document);
         cancellationToken.ThrowIfCancellationRequested();
 
-        var lex = Lexer.Lex(document.Text);
+        var lex = SyntaxTree.ParseShared(document.Text).Lex;
         if (IsInsideOpaqueRegion(lex, position))
         {
             return ValueTask.FromResult(CompletionResult.Empty);

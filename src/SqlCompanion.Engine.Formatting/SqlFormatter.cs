@@ -20,9 +20,9 @@ public static class SqlFormatter
     {
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(profile);
-        var tree = SyntaxTree.Parse(text);
+        var tree = SyntaxTree.ParseShared(text);
         var formatted = Layout(tree, profile);
-        var problem = Verify(tree, SyntaxTree.Parse(formatted));
+        var problem = Verify(tree, SyntaxTree.ParseShared(formatted));
         return problem is null
             ? new FormatResult(formatted, !string.Equals(formatted, text, StringComparison.Ordinal), null)
             : new FormatResult(text, false, problem);
@@ -41,8 +41,8 @@ public static class SqlFormatter
             return [];
         }
 
-        var before = Anchors(SyntaxTree.Parse(text));
-        var after = Anchors(SyntaxTree.Parse(result.Text));
+        var before = Anchors(SyntaxTree.ParseShared(text)); // both trees were built by Format: no re-parse
+        var after = Anchors(SyntaxTree.ParseShared(result.Text));
         if (before.Count != after.Count)
         {
             return []; // unreachable after a passed verification; never emit a mismatched edit set
