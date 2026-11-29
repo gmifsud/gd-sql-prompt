@@ -60,6 +60,10 @@ public sealed class DocumentConnections : ICatalogueSource, IDisposable
 
     public void Remove(string uri) => _documents.TryRemove(uri, out _);
 
+    /// <summary>Documents whose connection is <paramref name="key"/>: they are re-analysed when its catalogue changes.</summary>
+    public IReadOnlyList<string> DocumentsOn(ConnectionKey key) =>
+        [.. _documents.Where(d => d.Value.Key is { } k && k == key).Select(d => d.Key)];
+
     public CatalogueSnapshot? GetCatalogue(string documentUri)
     {
         if (!_documents.TryGetValue(documentUri, out var entry) || entry.Key is null)

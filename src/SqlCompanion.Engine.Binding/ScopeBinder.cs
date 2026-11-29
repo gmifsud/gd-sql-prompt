@@ -21,6 +21,13 @@ public sealed record BoundColumn(string Name, string? DataType = null, bool? IsN
 /// and temp tables (<c>CREATE TABLE #t</c>, <c>SELECT … INTO #t</c>). A <c>UNION</c> takes its names from its first
 /// query. Unknown column sets are null, not empty, so callers can tell "no columns" from "cannot tell".
 /// Results are memoised per binder, and a cycle (a CTE that reaches itself through its anchor) yields null.
+/// <para>
+/// Completion prefers a partial column set to none. Diagnostics cannot use one: a column missing from a partial set
+/// would be reported as unresolved. In <em>exact</em> mode a set is returned only when every contribution is known —
+/// <c>*</c> or <c>t.*</c> over a source of unknown shape, a select item whose name the binder cannot determine, a
+/// catalogue object without loaded columns (objects-only snapshot, synonyms) or that the document creates or alters,
+/// and a temp table the document alters all make it null.
+/// </para>
 /// </remarks>
 public sealed class ScopeBinder
 {
@@ -29,6 +36,9 @@ public sealed class ScopeBinder
         "NOT", "NULL", "IDENTITY", "PRIMARY", "CONSTRAINT", "DEFAULT", "COLLATE", "UNIQUE", "CHECK", "REFERENCES",
         "ROWGUIDCOL", "SPARSE", "MASKED", "ENCRYPTED", "GENERATED", "HIDDEN", "FILESTREAM", "INDEX", "AS");
 
+    private static readonly FrozenSet<string> DefinitionKinds = FrozenSet.Create(
+        StringComparer.OrdinalIgnoreCase, "TABLE", "VIEW", "FUNCTION", "PROCEDURE", "PROC", "SYNONYM", "TYPE");
+
     private static readonly FrozenSet<string> TableConstraintStarts = FrozenSet.Create(
         StringComparer.OrdinalIgnoreCase, "CONSTRAINT", "PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "INDEX", "PERIOD");
 
@@ -36,11 +46,20 @@ public sealed class ScopeBinder
     private readonly CatalogueSnapshot? _catalogue;
     private readonly Dictionary<SyntaxNode, IReadOnlyList<BoundColumn>?> _queryColumns = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<SyntaxNode> _binding = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<SourceBinding, IReadOnlyList<BoundColumn>?> _sourceColumns = [];
+    private readonly bool _exact;
+    private List<(string Name, int Position, Func<IReadOnlyList<BoundColumn>?> Columns)>? _tempTables;
+    private List<(string Name, int Position, IReadOnlyList<BoundColumn> Columns)>? _tableVariables;
+    private (HashSet<string> Created, HashSet<string> Altered)? _definitions;
 
-    public ScopeBinder(SyntaxTree tree, CatalogueSnapshot? catalogue)
+    /// <param name="tree">The document.</param>
+    /// <param name="catalogue">The connection's catalogue; null binds document-declared sources only.</param>
+    /// <param name="exact">Return a column set only when it is complete (diagnostics); see the remarks.</param>
+    public ScopeBinder(SyntaxTree tree, CatalogueSnapshot? catalogue, bool exact = false)
     {
         _tree = tree ?? throw new ArgumentNullException(nameof(tree));
         _catalogue = catalogue;
+        _exact = exact;
     }
 
     /// <summary>
@@ -50,14 +69,18 @@ public sealed class ScopeBinder
     public IReadOnlyList<SourceBinding> VisibleSources(CompletionContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        var visible = new List<SourceBinding>(context.Sources);
-        var names = new HashSet<string>(visible.Select(s => s.ExposedName), StringComparer.OrdinalIgnoreCase);
-        if (context.Scope is null)
-        {
-            return visible;
-        }
+        return context.Scope is null ? [.. context.Sources] : VisibleSources(context.Sources, Ancestors(context.Scope));
+    }
 
-        foreach (var ancestor in Ancestors(context.Scope))
+    /// <summary>
+    /// <see cref="VisibleSources(CompletionContext)"/> for a caller that walked the tree and holds the scope's ancestors
+    /// (innermost first): no search from the root per scope.
+    /// </summary>
+    internal static List<SourceBinding> VisibleSources(IEnumerable<SourceBinding> scopeSources, IEnumerable<SyntaxNode> ancestors)
+    {
+        var visible = new List<SourceBinding>(scopeSources);
+        var names = new HashSet<string>(visible.Select(s => s.ExposedName), StringComparer.OrdinalIgnoreCase);
+        foreach (var ancestor in ancestors)
         {
             if (ancestor.Kind is SyntaxKind.CommonTableExpression or SyntaxKind.DerivedTableSource)
             {
@@ -80,6 +103,17 @@ public sealed class ScopeBinder
     public IReadOnlyList<BoundColumn>? ColumnsOf(SourceBinding source)
     {
         ArgumentNullException.ThrowIfNull(source);
+        if (!_sourceColumns.TryGetValue(source, out var columns))
+        {
+            columns = BindSource(source);
+            _sourceColumns[source] = columns;
+        }
+
+        return columns;
+    }
+
+    private IReadOnlyList<BoundColumn>? BindSource(SourceBinding source)
+    {
         if (source.Descriptor.StartsWith("var:", StringComparison.Ordinal))
         {
             return TableVariableColumns(source.Descriptor["var:".Length..], source.Span.Start);
@@ -171,9 +205,20 @@ public sealed class ScopeBinder
         {
             if (item.Count == 1 && item[0] is SyntaxToken { Kind: SyntaxKind.AsteriskToken })
             {
+                if (_exact && CompletionContextResolver.FromSourceNodes(spec).Count() != sources.Length)
+                {
+                    return null; // a source the resolver cannot bind (an unaliased function, PIVOT) contributes unknown columns
+                }
+
                 foreach (var source in sources)
                 {
-                    columns.AddRange(ColumnsOf(source) ?? []);
+                    var expanded = ColumnsOf(source);
+                    if (expanded is null && _exact)
+                    {
+                        return null;
+                    }
+
+                    columns.AddRange(expanded ?? []);
                 }
 
                 continue;
@@ -183,13 +228,23 @@ public sealed class ScopeBinder
                 && item[^3] is SyntaxToken qualifier && IsName(qualifier))
             {
                 var source = sources.FirstOrDefault(s => NameMatches(s.ExposedName, Display(qualifier.Text)));
-                columns.AddRange(source is null ? [] : ColumnsOf(source) ?? []);
+                var expanded = source is null ? null : ColumnsOf(source);
+                if (expanded is null && _exact)
+                {
+                    return null;
+                }
+
+                columns.AddRange(expanded ?? []);
                 continue;
             }
 
             if (OutputColumn(item, sources) is { } column)
             {
                 columns.Add(column);
+            }
+            else if (_exact)
+            {
+                return null; // an item the binder cannot name: the set may be missing a column the query has
             }
         }
 
@@ -248,7 +303,8 @@ public sealed class ScopeBinder
     {
         var query = derived.ChildNodes().FirstOrDefault(n => n.Kind == SyntaxKind.Subquery)?.ChildNodes().FirstOrDefault(n => n.Kind == SyntaxKind.QueryExpression);
         var columns = query is null ? null : QueryColumns(query);
-        var renamed = derived.ChildNodes().FirstOrDefault(n => n.Kind == SyntaxKind.ParenthesizedExpression); // AS d (a, b)
+        // AS d (a, b): the list after the alias — the body of FROM (VALUES …) is parenthesised too.
+        var renamed = derived.ChildNodes().SkipWhile(n => n.Kind != SyntaxKind.Alias).FirstOrDefault(n => n.Kind == SyntaxKind.ParenthesizedExpression);
         return renamed is null ? columns : Rename(columns, renamed);
     }
 
@@ -297,12 +353,19 @@ public sealed class ScopeBinder
 
     private IReadOnlyList<BoundColumn>? TableVariableColumns(string variable, int position)
     {
-        var definitions = _tree.Root.DescendantNodes()
+        _tableVariables ??= [.. _tree.Root.DescendantNodes()
             .Where(n => n.Kind == SyntaxKind.DeclareStatement)
             .SelectMany(d => d.ChildNodes().Where(n => n.Kind == SyntaxKind.Expression))
-            .SelectMany(TableVariableDefinitions)
-            .Where(d => string.Equals(d.Name, variable, StringComparison.OrdinalIgnoreCase))
-            .ToList();
+            .SelectMany(TableVariableDefinitions)];
+        var definitions = _tableVariables.Where(d => string.Equals(d.Name, variable, StringComparison.OrdinalIgnoreCase));
+        if (_exact)
+        {
+            // A table variable lives in its batch: only an earlier declaration in the same batch describes it.
+            var batch = Enclosing(position, SyntaxKind.Batch);
+            return definitions.Where(d => d.Position < position && ReferenceEquals(Enclosing(d.Position, SyntaxKind.Batch), batch))
+                .OrderBy(d => d.Position).Select(d => d.Columns).LastOrDefault();
+        }
+
         return Nearest(definitions.Select(d => (d.Position, (IReadOnlyList<BoundColumn>?)d.Columns)), position);
     }
 
@@ -321,10 +384,95 @@ public sealed class ScopeBinder
         }
     }
 
-    private IReadOnlyList<BoundColumn>? TempTableColumns(string name, int position) =>
-        Nearest(TempTableDefinitions().Where(d => NameMatches(d.Name, name)).Select(d => (d.Position, d.Columns())), position);
+    private IReadOnlyList<BoundColumn>? TempTableColumns(string name, int position)
+    {
+        var definitions = TempTableDefinitions().Where(d => NameMatches(d.Name, name));
+        if (_exact)
+        {
+            if (Definitions().Altered.Contains(name))
+            {
+                return null; // ALTER TABLE #t ADD/DROP: the definition no longer describes the table
+            }
 
-    private IEnumerable<(string Name, int Position, Func<IReadOnlyList<BoundColumn>?> Columns)> TempTableDefinitions()
+            // A temp table created in a procedure is dropped when it returns: only an earlier definition in the same
+            // module (or, outside modules, earlier in the script) describes it. Others are a different table.
+            var module = Enclosing(position, SyntaxKind.CreateModuleStatement);
+            var definition = definitions.Where(d => d.Position < position && ReferenceEquals(Enclosing(d.Position, SyntaxKind.CreateModuleStatement), module))
+                .OrderBy(d => d.Position).LastOrDefault();
+            return definition.Columns?.Invoke();
+        }
+
+        return Nearest(definitions.Select(d => (d.Position, d.Columns())), position);
+    }
+
+    private List<(string Name, int Position, Func<IReadOnlyList<BoundColumn>?> Columns)> TempTableDefinitions() =>
+        _tempTables ??= [.. FindTempTableDefinitions()];
+
+    /// <summary>
+    /// True when the document creates or alters an object of this (last-part) name — <c>CREATE TABLE/VIEW/FUNCTION/
+    /// PROCEDURE/SYNONYM/TYPE</c>, <c>ALTER …</c>, <c>SELECT … INTO</c> — anywhere: the catalogue does not describe it
+    /// (yet), whatever the statement order or control flow.
+    /// </summary>
+    internal bool IsDefinedInDocument(string name) =>
+        Definitions().Created.Contains(name) || Definitions().Altered.Contains(name);
+
+    private (HashSet<string> Created, HashSet<string> Altered) Definitions()
+    {
+        if (_definitions is { } known)
+        {
+            return known;
+        }
+
+        var created = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var altered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var node in _tree.Root.DescendantNodes())
+        {
+            if (node.Kind is SyntaxKind.SimpleStatement or SyntaxKind.CreateModuleStatement
+                && (IsWordAt(node.FirstToken, "CREATE") || IsWordAt(node.FirstToken, "ALTER"))
+                && DefinedName(node) is { } name)
+            {
+                (IsWordAt(node.FirstToken, "CREATE") ? created : altered).Add(name);
+            }
+            else if (node.Kind == SyntaxKind.IntoClause
+                && node.ChildNodes().FirstOrDefault(n => n.Kind == SyntaxKind.MultipartName)?.ChildTokens().LastOrDefault(IsName) is { } into)
+            {
+                created.Add(Display(into.Text));
+            }
+        }
+
+        _definitions = (created, altered);
+        return (created, altered);
+    }
+
+    /// <summary><c>CREATE [OR ALTER] TABLE|VIEW|… a.b.Name</c> → <c>Name</c>; the header is within the first few tokens.</summary>
+    private static string? DefinedName(SyntaxNode statement)
+    {
+        var tokens = statement.DescendantTokens().Take(16).ToList();
+        var kind = tokens.FindIndex(t => DefinitionKinds.Contains(t.Text)); // CREATE [OR ALTER] kind: index 1 to 3
+        if (kind is < 1 or > 3)
+        {
+            return null;
+        }
+
+        string? name = null;
+        for (var i = kind + 1; i < tokens.Count; i += 2)
+        {
+            if (!IsName(tokens[i]))
+            {
+                break;
+            }
+
+            name = Display(tokens[i].Text);
+            if (i + 1 >= tokens.Count || tokens[i + 1].Kind != SyntaxKind.DotToken)
+            {
+                break;
+            }
+        }
+
+        return name;
+    }
+
+    private IEnumerable<(string Name, int Position, Func<IReadOnlyList<BoundColumn>?> Columns)> FindTempTableDefinitions()
     {
         foreach (var node in _tree.Root.DescendantNodes())
         {
@@ -373,14 +521,27 @@ public sealed class ScopeBinder
 
     // ───────────────────────────── helpers ─────────────────────────────
 
-    private IReadOnlyList<BoundColumn>? CatalogueColumns(string descriptor) =>
-        _catalogue is not null && SchemaCompletionService.Lookup(_catalogue, descriptor) is { } item
-            ? [.. item.Columns.Select(c => new BoundColumn(c.Name, c.DataType, c.IsNullable))]
-            : null;
+    private IReadOnlyList<BoundColumn>? CatalogueColumns(string descriptor)
+    {
+        if (_catalogue is null || SchemaCompletionService.Lookup(_catalogue, descriptor) is not { } item)
+        {
+            return null;
+        }
+
+        // Exact: an objects-only snapshot has no columns yet, and a synonym's are its target's.
+        return _exact && (_catalogue.Completeness != CatalogueCompleteness.Complete || item.Columns.IsEmpty || IsDefinedInDocument(item.Name))
+            ? null
+            : [.. item.Columns.Select(c => new BoundColumn(c.Name, c.DataType, c.IsNullable))];
+    }
 
     private static IReadOnlyList<BoundColumn>? Rename(IReadOnlyList<BoundColumn>? columns, SyntaxNode names)
     {
         var declared = names.ChildTokens().Where(IsName).Select(t => Display(t.Text)).ToList();
+        if (declared.Count == 0)
+        {
+            return columns; // not a column list: never turn a set into an empty one
+        }
+
         return [.. declared.Select((name, i) => columns is not null && i < columns.Count ? columns[i] with { Name = name } : new BoundColumn(name))];
     }
 
@@ -390,6 +551,9 @@ public sealed class ScopeBinder
         var all = definitions.OrderBy(d => d.Position).ToList();
         return all.LastOrDefault(d => d.Position <= position).Columns ?? all.FirstOrDefault().Columns;
     }
+
+    /// <summary>The innermost node of <paramref name="kind"/> containing <paramref name="position"/>, if any.</summary>
+    private SyntaxNode? Enclosing(int position, SyntaxKind kind) => PathTo(position).LastOrDefault(n => n.Kind == kind);
 
     private SyntaxNode? SourceNodeAt(TextSpan span) =>
         _tree.Root.DescendantNodes().FirstOrDefault(n => n.Span == span && n.Kind is SyntaxKind.DerivedTableSource or SyntaxKind.FunctionTableSource);

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
@@ -11,17 +12,34 @@ namespace SqlCompanion.Server.Lsp;
 /// LSP request and notification handlers. Engine services are injected so every host exercises
 /// the same implementation (ADR-0001).
 /// </summary>
-public sealed class LanguageServer(
-    ICompletionService completion,
-    IFormattingService formatting,
-    IDiagnosticService diagnostics,
-    DocumentConnections? connections = null)
+public sealed class LanguageServer : IDisposable
 {
     private const string DiagnosticSource = "sqlwc";
 
+    private readonly ICompletionService completion;
+    private readonly IFormattingService formatting;
+    private readonly IDiagnosticService diagnostics;
+    private readonly DocumentConnections? connections;
     private readonly DocumentStore _documents = new();
+    private readonly ConcurrentDictionary<string, int> _analysisGeneration = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim _publishing = new(1, 1);
     private readonly TaskCompletionSource<int> _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _shutdownRequested;
+
+    public LanguageServer(ICompletionService completion, IFormattingService formatting, IDiagnosticService diagnostics, DocumentConnections? connections = null)
+    {
+        this.completion = completion;
+        this.formatting = formatting;
+        this.diagnostics = diagnostics;
+        this.connections = connections;
+        if (connections is not null)
+        {
+            // Resolution diagnostics depend on the catalogue: re-analyse its documents when it loads or changes.
+            connections.Cache.Updated += snapshot => Reanalyse(connections.DocumentsOn(snapshot.Connection));
+        }
+    }
+
+    public void Dispose() => _publishing.Dispose();
 
     /// <summary>Set by the host after the JSON-RPC connection is created; used for server→client notifications.</summary>
     public JsonRpc? Client { get; set; }
@@ -89,6 +107,7 @@ public sealed class LanguageServer(
     public Task DidCloseAsync(DidCloseTextDocumentParams parameters, CancellationToken cancellationToken)
     {
         _documents.Remove(parameters.TextDocument.Uri);
+        _analysisGeneration.TryRemove(parameters.TextDocument.Uri, out _);
         connections?.Remove(parameters.TextDocument.Uri);
         return PublishAsync(new PublishDiagnosticsParams(parameters.TextDocument.Uri, null, []), cancellationToken);
     }
@@ -103,6 +122,9 @@ public sealed class LanguageServer(
             parameters.Server is null || parameters.Database is null
                 ? null
                 : new ConnectionSettings(parameters.Server, parameters.Database, parameters.Authentication ?? "windows", parameters.Encrypt, parameters.TrustServerCertificate));
+
+        // Another database (or none) changes what resolves; a catalogue already cached raises no Updated event.
+        Reanalyse([parameters.TextDocument.Uri]);
     }
 
     [JsonRpcMethod("sqlwc/catalogueStatus", UseSingleObjectParameterDeserialization = true)]
@@ -153,24 +175,51 @@ public sealed class LanguageServer(
         return [.. edits.Select(e => new LspTextEdit(ToLspRange(lines, e.Span), e.NewText))];
     }
 
-    private async Task UpdateAndPublishAsync(DocumentSnapshot snapshot, CancellationToken cancellationToken)
-    {
-        if (!_documents.TryUpdate(snapshot))
-        {
-            return;
-        }
+    private Task UpdateAndPublishAsync(DocumentSnapshot snapshot, CancellationToken cancellationToken) =>
+        _documents.TryUpdate(snapshot) ? AnalyseAndPublishAsync(snapshot, cancellationToken) : Task.CompletedTask;
 
+    /// <summary>
+    /// Computes and publishes diagnostics for <paramref name="snapshot"/>. Edits and catalogue changes both trigger
+    /// analysis, possibly concurrently: only the latest analysis of the current version publishes, so neither an
+    /// older version nor an older catalogue can overwrite newer results.
+    /// </summary>
+    private async Task AnalyseAndPublishAsync(DocumentSnapshot snapshot, CancellationToken cancellationToken)
+    {
+        var generation = _analysisGeneration.AddOrUpdate(snapshot.Uri, 1, (_, g) => g + 1);
         var found = await diagnostics.GetDiagnosticsAsync(snapshot, cancellationToken).ConfigureAwait(false);
 
-        // A newer version may have arrived while diagnostics were computed; never publish stale results.
-        if (!_documents.IsCurrent(snapshot))
+        await _publishing.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            return;
-        }
+            if (!_documents.IsCurrent(snapshot) || _analysisGeneration.GetValueOrDefault(snapshot.Uri) != generation)
+            {
+                return; // superseded while computing
+            }
 
-        var lines = new LineMap(snapshot.Text);
-        await PublishAsync(new PublishDiagnosticsParams(snapshot.Uri, snapshot.Version, ToLspDiagnostics(lines, found)), cancellationToken)
-            .ConfigureAwait(false);
+            var lines = new LineMap(snapshot.Text);
+            await PublishAsync(new PublishDiagnosticsParams(snapshot.Uri, snapshot.Version, ToLspDiagnostics(lines, found)), cancellationToken)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            _publishing.Release();
+        }
+    }
+
+    /// <summary>Re-analyses open documents off the request path (catalogue loaded, connection changed).</summary>
+    private void Reanalyse(IReadOnlyList<string> uris)
+    {
+        foreach (var uri in uris)
+        {
+            if (_documents.TryGet(uri, out var snapshot))
+            {
+                _ = Task.Run(() => AnalyseAndPublishAsync(snapshot, CancellationToken.None)).ContinueWith(
+                    t => Console.Error.WriteLine($"Re-analysis failed: {t.Exception?.GetBaseException().GetType().Name}"),
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted,
+                    TaskScheduler.Default);
+            }
+        }
     }
 
     private Task PublishAsync(PublishDiagnosticsParams parameters, CancellationToken cancellationToken) =>

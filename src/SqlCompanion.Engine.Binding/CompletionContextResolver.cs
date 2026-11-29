@@ -341,12 +341,16 @@ public static class CompletionContextResolver
         return (joinWord ?? keywords.LastOrDefault() ?? join.FirstToken).Span.End;
     }
 
+    /// <summary>The scope's own <c>FROM</c>/<c>JOIN</c> table-source nodes, bound or not (nested scopes excluded).</summary>
+    internal static IEnumerable<SyntaxNode> FromSourceNodes(SyntaxNode scope) =>
+        scope
+            .DescendantNodes(n => !IsNestedScopeBoundary(n.Kind) && !IsTableSource(n.Kind) && n.Kind != SyntaxKind.DmlTarget)
+            .Where(n => IsTableSource(n.Kind) && !IsInsideDmlTarget(scope, n));
+
     internal static ImmutableArray<SourceBinding> ScopeSources(SyntaxNode scope)
     {
         var targets = TargetSources(scope);
-        var fromSources = scope
-            .DescendantNodes(n => !IsNestedScopeBoundary(n.Kind) && !IsTableSource(n.Kind) && n.Kind != SyntaxKind.DmlTarget)
-            .Where(n => IsTableSource(n.Kind) && !IsInsideDmlTarget(scope, n))
+        var fromSources = FromSourceNodes(scope)
             .Select(Bind)
             .OfType<SourceBinding>()
             .ToList();

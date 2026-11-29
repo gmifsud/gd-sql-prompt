@@ -23,7 +23,7 @@ public static class LanguageServerHost
         var server = new LanguageServer(
             new SchemaCompletionService(connections),
             new SqlFormattingService(StyleProfile.Default),
-            new SyntaxDiagnosticService(),
+            new CompositeDiagnosticService(new SyntaxDiagnosticService(), new ResolutionDiagnosticService(connections)),
             connections);
 
         var rpc = new JsonRpc(new HeaderDelimitedMessageHandler(sending, receiving, CreateFormatter()))

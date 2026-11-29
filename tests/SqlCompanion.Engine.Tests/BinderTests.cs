@@ -37,6 +37,8 @@ public sealed class BinderTests
     [InlineData("SELECT d.| FROM (SELECT 1 AS One, Name FROM dbo.Customer) AS d (A, B)", "A,B")]
     [InlineData("SELECT d.| FROM (SELECT * FROM dbo.Customer) d", "Id,Name")]
     [InlineData("SELECT u.| FROM (SELECT Id FROM dbo.Customer UNION SELECT CustomerId FROM sales.[Order]) AS u", "Id")]
+    [InlineData("SELECT v.| FROM (VALUES (1, 'a'), (2, 'b')) AS v (Num, Letter)", "Num,Letter")]
+    [InlineData("SELECT v.| FROM dbo.Customer AS c CROSS APPLY (VALUES (c.Id)) v (Code)", "Code")]
     public void DerivedTables_ExposeTheirSelectList(string marked, string expected) =>
         Assert.Equal(expected.Split(','), Columns(marked));
 

@@ -5,6 +5,7 @@ using var stdout = Console.OpenStandardOutput();
 using var stdin = Console.OpenStandardInput();
 
 var (rpc, server) = LanguageServerHost.Start(stdout, stdin);
+using var serverLifetime = server;
 
 var finished = await Task.WhenAny(server.ExitCode, rpc.Completion).ConfigureAwait(false);
 rpc.Dispose();

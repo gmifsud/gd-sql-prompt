@@ -45,10 +45,16 @@ one tree wins.
 | Completion latency at the end of a 5,000-line script (no connection), before the shared tree | p50 44 ms, p95 ≈ 115 ms (budget 150 ms). Root cause: each request lexed twice and parsed once, allocating 27–31 MB; the token arrays land on the large object heap, so most requests triggered a gen2 collection — the p95 was GC pauses, not parsing |
 | Same, with one shared tree per document version (2026-11-29) | Version already parsed: p50 7–12 ms, p95 13–18 ms, 3–8 MB per request. Keystroke worst case (new version parsed, then completion): p50 24–34 ms, p95 63–82 ms. A regression test fails if a completion request allocates half a parse |
 
+## Exact mode
+
+Diagnostics bind with `exact: true`, which returns a column set only when every contribution is known; see
+[diagnostics](diagnostics.md#exact-column-sets). The same work fixed the column list of `VALUES` table constructors
+(`FROM (VALUES …) AS v (a, b)`), which was read from the wrong parentheses, and memoised column sets, temp-table and
+table-variable definitions per binder.
+
 ## Not yet
 
 | Gap | Note |
 |---|---|
 | `MERGE` source / `OUTPUT` pseudo-tables (`inserted`, `deleted`) | Next binder slice |
-| Unresolved-name diagnostics (ANA-002) | The binder has what it needs: unknown source = null column set |
 | Columns of temp tables created in another batch or session | Document-local only, by design |

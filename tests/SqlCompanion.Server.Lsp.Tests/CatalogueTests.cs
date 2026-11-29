@@ -14,13 +14,14 @@ public sealed class CatalogueTests : IAsyncDisposable
     private readonly JsonRpc _client;
     private readonly JsonRpc _serverRpc;
     private readonly FakeProvider _provider = new();
+    private readonly PublishedDiagnostics _published = new();
 
     public CatalogueTests()
     {
         var (clientStream, serverStream) = FullDuplexStream.CreatePair();
         (_serverRpc, _) = LanguageServerHost.Start(serverStream, serverStream, _provider);
         _client = new JsonRpc(new HeaderDelimitedMessageHandler(clientStream, clientStream, LanguageServerHost.CreateFormatter()));
-        _client.AddLocalRpcTarget(new IgnoreNotifications());
+        _client.AddLocalRpcTarget(_published);
         _client.StartListening();
     }
 
@@ -66,6 +67,20 @@ public sealed class CatalogueTests : IAsyncDisposable
         await _client.NotifyWithParameterObjectAsync("textDocument/didClose", new { textDocument = new { uri = Uri } });
 
         Assert.Equal("no-connection", (await WaitForStateAsync("no-connection")).State);
+    }
+
+    [Fact]
+    public async Task ResolutionDiagnostics_AppearWhenTheCatalogueLoads_AndClearWhenTheConnectionGoes()
+    {
+        await OpenAsync("SELECT c.Nmae FROM dbo.Customer AS c JOIN dbo.Missing AS m ON 1 = 1;");
+        Assert.Empty(await _published.NextAsync(Ct)); // no connection: nothing to resolve against
+
+        await SetConnectionAsync("windows"); // the catalogue loads after the document was opened and analysed
+        var resolved = await _published.NextWithAsync("SQLC0201", Ct);
+        Assert.Equal(["SQLC0201", "SQLC0202"], resolved.Order(StringComparer.Ordinal));
+
+        await _client.NotifyWithParameterObjectAsync("sqlwc/setConnection", new { textDocument = new { uri = Uri } });
+        Assert.Empty(await _published.NextAsync(Ct));
     }
 
     public async ValueTask DisposeAsync()
@@ -115,10 +130,29 @@ public sealed class CatalogueTests : IAsyncDisposable
         _client.InvokeWithParameterObjectAsync<LspCompletionList>(
             "textDocument/completion", new { textDocument = new { uri = Uri }, position = new { line, character } }, Ct);
 
-    private sealed class IgnoreNotifications
+    /// <summary>The diagnostic codes of each <c>publishDiagnostics</c>, in arrival order.</summary>
+    private sealed class PublishedDiagnostics
     {
+        private readonly System.Threading.Channels.Channel<string[]> _codes = System.Threading.Channels.Channel.CreateUnbounded<string[]>();
+
         [JsonRpcMethod("textDocument/publishDiagnostics", UseSingleObjectParameterDeserialization = true)]
-        public static void PublishDiagnostics(object parameters) => _ = parameters;
+        public void PublishDiagnostics(System.Text.Json.JsonElement parameters) =>
+            _codes.Writer.TryWrite([.. parameters.GetProperty("diagnostics").EnumerateArray().Select(d => d.GetProperty("code").GetString()!)]);
+
+        public async Task<string[]> NextAsync(CancellationToken cancellationToken) =>
+            await _codes.Reader.ReadAsync(cancellationToken).AsTask().WaitAsync(Timeout, cancellationToken);
+
+        public async Task<string[]> NextWithAsync(string code, CancellationToken cancellationToken)
+        {
+            while (true)
+            {
+                var codes = await NextAsync(cancellationToken);
+                if (codes.Contains(code))
+                {
+                    return codes;
+                }
+            }
+        }
     }
 
     private sealed class FakeProvider : ICatalogueProvider
