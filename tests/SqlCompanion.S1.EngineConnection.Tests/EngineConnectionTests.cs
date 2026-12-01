@@ -29,7 +29,9 @@ public sealed class EngineConnectionTests : IDisposable
     {
         // The engine assembly is copied next to the tests; run it with the shared runtime, as the VSIX's apphost does.
         var serverDll = typeof(LanguageServer).Assembly.Location;
-        return new ProcessStartInfo("dotnet", $"\"{serverDll}\"");
+        var info = new ProcessStartInfo("dotnet", $"\"{serverDll}\"");
+        info.Environment["SQLCOMPANION_CATALOGUE_STORE"] = "off"; // tests never write to the user's profile
+        return info;
     }
 
     private Spikes.S1.Engine.EngineConnection Create(Func<ProcessStartInfo> startInfo)

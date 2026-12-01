@@ -45,7 +45,7 @@ jobs:
             $manifest = Read-Entry ($zip.Entries | Where-Object Name -eq 'extension.vsixmanifest')
             if ($manifest -notmatch 'Microsoft.VisualStudio.MefComponent') { throw 'manifest: MEF component asset missing' }
             if ($manifest -notmatch 'Microsoft.VisualStudio.Ssms') { throw 'manifest: SSMS installation target missing' }
-            foreach ($required in 'server/sqlwc-lsp.exe', 'server/sqlwc-lsp.dll', 'server/sqlwc-lsp.runtimeconfig.json', 'server/StreamJsonRpc.dll') {
+            foreach ($required in 'server/sqlwc-lsp.exe', 'server/sqlwc-lsp.dll', 'server/sqlwc-lsp.runtimeconfig.json', 'server/StreamJsonRpc.dll', 'server/Microsoft.Data.Sqlite.dll', 'server/e_sqlite3.dll') {
               if (-not ($zip.Entries | Where-Object { $_.FullName.Replace('\','/') -eq $required })) { throw "engine file missing from VSIX: $required" }
             }
             'VSIX verified: pkgdef (menus, auto-load), MEF component, SSMS target, engine under server/.'

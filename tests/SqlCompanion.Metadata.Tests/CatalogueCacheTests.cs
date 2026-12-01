@@ -163,7 +163,132 @@ public sealed class CatalogueCacheTests : IDisposable
         Assert.Null(_cache.TryGet(new ConnectionKey("srv", "missing")));
     }
 
+    // ───────────────────────────── with a durable store ─────────────────────────────
+
+    [Fact]
+    public async Task StoredSnapshot_IsServedFirst_AndAMatchingTokenVerifiesIt_WithoutAReload()
+    {
+        var store = new FakeStore { Stored = Stored("t1") };
+        using var cache = CacheWith(store);
+
+        var snapshot = await cache.EnsureFreshAsync(Key, Ct);
+
+        Assert.Equal([false, true], _published.Select(p => p.IsVerified)); // served from disk, then confirmed
+        Assert.True(snapshot!.IsVerified);
+        Assert.Equal(0, _provider.Loads);
+        Assert.Equal(0, store.Saves);
+    }
+
+    [Fact]
+    public async Task ChangedToken_Reloads_ServingTheStoredSnapshotMeanwhile_AndSavesTheNewOne()
+    {
+        var store = new FakeStore { Stored = Stored("old") };
+        using var cache = CacheWith(store);
+        _provider.Gate = new TaskCompletionSource();
+
+        var load = cache.EnsureFreshAsync(Key, Ct);
+        await _provider.ObjectsYielded.Task.WaitAsync(Wait, Ct);
+        Assert.Equal("old", cache.TryGet(Key)!.StalenessToken); // the stored complete snapshot, not the new names-only one
+        Assert.Equal(CatalogueCompleteness.Complete, cache.TryGet(Key)!.Completeness);
+
+        _provider.Gate.SetResult();
+        var reloaded = await load.WaitAsync(Wait, Ct);
+        Assert.Equal(("t1", true), (reloaded!.StalenessToken, reloaded.IsVerified));
+        Assert.Equal(1, store.Saves);
+        Assert.Equal("t1", store.Stored!.StalenessToken);
+    }
+
+    [Fact]
+    public async Task UnreachableServer_KeepsServingTheStoredSnapshot_Unverified()
+    {
+        var store = new FakeStore { Stored = Stored("t1") };
+        using var cache = CacheWith(store);
+        _provider.ProbeFailWith = new InvalidOperationException("network down");
+
+        var snapshot = await cache.EnsureFreshAsync(Key, Ct);
+
+        Assert.Equal(("t1", false), (snapshot!.StalenessToken, snapshot.IsVerified));
+        Assert.Contains("network down", cache.GetStatus(Key).LastError, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheStore_IsReadOncePerDatabase_AndSavedOnlyAfterACompleteLoad()
+    {
+        var store = new FakeStore();
+        using var cache = CacheWith(store);
+
+        await cache.EnsureFreshAsync(Key, Ct);
+        _time.Advance(TimeSpan.FromSeconds(6));
+        _provider.Token = "t2";
+        await cache.EnsureFreshAsync(Key, Ct);
+
+        Assert.Equal(1, store.Loads);
+        Assert.Equal(2, store.Saves); // two complete loads (t1, then t2)
+
+        _provider.FailWith = new InvalidOperationException("columns failed");
+        _time.Advance(TimeSpan.FromSeconds(6));
+        _provider.Token = "t3";
+        await cache.EnsureFreshAsync(Key, Ct);
+        Assert.Equal(2, store.Saves); // objects-only and failed: nothing saved
+    }
+
+    [Fact]
+    public async Task AFailingStore_NeverAffectsLoading()
+    {
+        var store = new FakeStore { FailWith = new IOException("disk full") };
+        using var cache = CacheWith(store);
+
+        var snapshot = await cache.EnsureFreshAsync(Key, Ct);
+
+        Assert.Equal((CatalogueCompleteness.Complete, true), (snapshot!.Completeness, snapshot.IsVerified));
+        Assert.Null(cache.GetStatus(Key).LastError);
+    }
+
+    [Fact]
+    public async Task AStoredSnapshotOfAnotherDatabase_IsIgnored()
+    {
+        using var other = CacheWith(new FakeStore { Stored = Stored("t1", new ConnectionKey("srv", "other")) });
+        await other.EnsureFreshAsync(Key, Ct);
+        Assert.All(_published, p => Assert.True(p.IsVerified)); // only the server's snapshots were published
+    }
+
     public void Dispose() => _cache.Dispose();
+
+    private CatalogueCache CacheWith(FakeStore store)
+    {
+        var cache = new CatalogueCache(_provider, new CatalogueCacheOptions(TimeSpan.FromSeconds(5)), _time, store);
+        cache.Updated += _published.Enqueue;
+        return cache;
+    }
+
+    private static CatalogueSnapshot Stored(string token, ConnectionKey? key = null) =>
+        new(key ?? Key, token, DateTimeOffset.UnixEpoch, CatalogueCompleteness.Complete, false, "dbo", ["dbo"], [new DbObject(1, "dbo", "t", DbObjectKind.Table)], [], [], isVerified: false);
+
+    private sealed class FakeStore : ICatalogueStore
+    {
+        public CatalogueSnapshot? Stored;
+        public Exception? FailWith;
+        public int Loads;
+        public int Saves;
+
+        public ValueTask<CatalogueSnapshot?> LoadAsync(ConnectionKey key, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref Loads);
+            return FailWith is { } failure ? ValueTask.FromException<CatalogueSnapshot?>(failure) : ValueTask.FromResult(Stored);
+        }
+
+        public ValueTask SaveAsync(CatalogueSnapshot snapshot, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref Saves);
+            if (FailWith is { } failure)
+            {
+                return ValueTask.FromException(failure);
+            }
+
+            Stored = snapshot;
+            return ValueTask.CompletedTask;
+        }
+    }
 
     private sealed class ManualTime : TimeProvider
     {
@@ -182,6 +307,7 @@ public sealed class CatalogueCacheTests : IDisposable
         public volatile string Token = "t1";
         public volatile TaskCompletionSource? Gate;
         public volatile Exception? FailWith;
+        public volatile Exception? ProbeFailWith;
 
         public TaskCompletionSource ObjectsYielded { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -193,7 +319,7 @@ public sealed class CatalogueCacheTests : IDisposable
         {
             Interlocked.Increment(ref _probes);
             await Task.Yield();
-            return Token;
+            return ProbeFailWith is { } failure ? throw failure : Token;
         }
 
         public async IAsyncEnumerable<CatalogueSnapshot> LoadAsync(ConnectionKey connection, [EnumeratorCancellation] CancellationToken cancellationToken)

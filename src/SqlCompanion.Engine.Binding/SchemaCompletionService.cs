@@ -46,10 +46,11 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues) : IComp
         var binder = new ScopeBinder(tree, catalogue);
         var context = CompletionContextResolver.Resolve(tree, position);
         var incomplete = catalogue is { Completeness: not CatalogueCompleteness.Complete };
+        var stale = catalogue is { IsVerified: false }; // from the local store, not yet confirmed by the server (CMP-014)
         var qualifier = QualifierBefore(tree, position);
         if (qualifier is not null)
         {
-            return new CompletionResult(Qualified(catalogue, binder, context, qualifier, position), incomplete);
+            return new CompletionResult(Qualified(catalogue, binder, context, qualifier, position), incomplete, stale);
         }
 
         var items = new List<CompletionItem>();
@@ -76,7 +77,7 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues) : IComp
             }
         }
 
-        return new CompletionResult([.. items, .. baseline.Items], incomplete);
+        return new CompletionResult([.. items, .. baseline.Items], incomplete, stale);
     }
 
     private static ImmutableArray<CompletionItem> Qualified(

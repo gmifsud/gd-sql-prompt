@@ -17,9 +17,14 @@ public static class LanguageServerHost
     /// <param name="sending">Stream the server writes responses and notifications to.</param>
     /// <param name="receiving">Stream the server reads client messages from.</param>
     /// <param name="catalogueProvider">Null for SQL Server; tests pass a fake.</param>
-    public static (JsonRpc Rpc, LanguageServer Server) Start(Stream sending, Stream receiving, SqlCompanion.Engine.Metadata.ICatalogueProvider? catalogueProvider = null)
+    /// <param name="catalogueStore">Durable catalogue snapshots; null keeps them in memory (tests).</param>
+    public static (JsonRpc Rpc, LanguageServer Server) Start(
+        Stream sending,
+        Stream receiving,
+        SqlCompanion.Engine.Metadata.ICatalogueProvider? catalogueProvider = null,
+        SqlCompanion.Engine.Metadata.ICatalogueStore? catalogueStore = null)
     {
-        var connections = new DocumentConnections(catalogueProvider, message => Console.Error.WriteLine(message));
+        var connections = new DocumentConnections(catalogueProvider, message => Console.Error.WriteLine(message), catalogueStore);
         var server = new LanguageServer(
             new SchemaCompletionService(connections),
             new SqlFormattingService(StyleProfile.Default),

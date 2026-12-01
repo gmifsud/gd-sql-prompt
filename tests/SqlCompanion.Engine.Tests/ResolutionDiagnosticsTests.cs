@@ -139,6 +139,17 @@ public sealed class ResolutionDiagnosticsTests
     }
 
     [Fact]
+    public void StoredSnapshotNotYetConfirmed_IsNotEvidence_DocumentSourcesStillAre()
+    {
+        var c = Catalogue;
+        var stored = new CatalogueSnapshot(c.Connection, c.StalenessToken, c.LoadedAt, c.Completeness, c.IsCaseSensitive, c.DefaultSchema, c.Schemas, c.Objects, c.ForeignKeys, c.Warnings, isVerified: false);
+
+        AssertDiagnostics("SELECT c.Nmae FROM dbo.Customer AS c JOIN dbo.Missing AS m ON 1 = 1;", Object, stored);
+        AssertDiagnostics("SELECT c.Nmae FROM dbo.Customer AS c;", Column, stored);
+        AssertDiagnostics("DECLARE @t TABLE (Id int);\nSELECT t.‹Name› FROM @t AS t;", Column, stored);
+    }
+
+    [Fact]
     public void UnqualifiedNames_AreNotChecked_YetAndDatePartsOrTypesNeverFlag()
     {
         AssertDiagnostics("SELECT Nmae, DATEADD(day, 1, Id), CAST(Id AS varchar(10)) FROM dbo.Customer;", Column);

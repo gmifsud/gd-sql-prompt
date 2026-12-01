@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Durable catalogue snapshots (roadmap Phase 2). Microsoft.Data.Sqlite brings the native e_sqlite3 library. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SqlCompanion.Engine.Metadata\SqlCompanion.Engine.Metadata.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="SqlCompanion.Metadata.Tests" />
+  </ItemGroup>
+</Project>

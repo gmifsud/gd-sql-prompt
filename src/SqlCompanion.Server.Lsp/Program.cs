@@ -1,10 +1,18 @@
+using SqlCompanion.Metadata.Sqlite;
 using SqlCompanion.Server.Lsp;
 
 // stdio transport: stdout carries protocol messages only. Diagnostics/logging must go to stderr.
 using var stdout = Console.OpenStandardOutput();
 using var stdin = Console.OpenStandardInput();
 
-var (rpc, server) = LanguageServerHost.Start(stdout, stdin);
+// Catalogue snapshots persist per user so a new session starts from the last known catalogue. The variable names
+// another file, or "off".
+var storeSetting = Environment.GetEnvironmentVariable("SQLCOMPANION_CATALOGUE_STORE");
+var store = string.Equals(storeSetting, "off", StringComparison.OrdinalIgnoreCase)
+    ? null
+    : new SqliteCatalogueStore(string.IsNullOrWhiteSpace(storeSetting) ? SqliteCatalogueStore.DefaultPath : storeSetting, message => Console.Error.WriteLine(message));
+
+var (rpc, server) = LanguageServerHost.Start(stdout, stdin, catalogueStore: store);
 using var serverLifetime = server;
 
 var finished = await Task.WhenAny(server.ExitCode, rpc.Completion).ConfigureAwait(false);

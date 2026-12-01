@@ -32,6 +32,26 @@ host (LSP / SSMS) ──► CatalogueCache ── EnsureFreshAsync / RefreshAsyn
 | A catalogue section the login cannot read becomes a warning | Spec: inaccessible metadata must not prevent assistance for accessible objects |
 | A caller's cancellation ends only its own wait | Several editors may wait on one load |
 
+## Persistence
+
+`SqliteCatalogueStore` (project `SqlCompanion.Metadata.Sqlite`) keeps the last complete snapshot of each database in
+`%LOCALAPPDATA%\SqlCompanion\catalogue.db`, per Windows user (`SQLCOMPANION_CATALOGUE_STORE` names another file, or
+`off`). The engine never sends it anywhere.
+
+| Decision | Choice | Why |
+|---|---|---|
+| Shape | One row per `(server, database)`: format number, staleness token, times, and the snapshot as Brotli-compressed JSON | A save replaces one row atomically; a format change is a miss, never a misread. A normalised schema buys SQL queries over metadata, which nothing needs yet |
+| Sharing | WAL mode, 10 s busy timeout | One engine process per SSMS instance, one file |
+| Trust | A stored snapshot is **unverified** (`CatalogueSnapshot.IsVerified`) until the server's staleness token matches it; then it is promoted without a reload | Completion uses it at once, marked stale (CMP-014); ANA-002 ignores it, so a table created since the last session is never reported missing |
+| Offline | An unreachable server leaves the stored snapshot serving, unverified; `sqlwc/catalogueStatus` reports `stored` | Disconnected assistance with stale context marked (CMP-014) |
+| Failure | A damaged entry is dropped, a damaged file recreated, an unusable location disables the store; the cache ignores store errors | A cache, never a source of failure |
+| Size | Least recently used databases beyond 64 are evicted on save | Bounded growth |
+| Privacy | Log lines carry categories and counts only | Hosts copy engine stderr into logs users share |
+
+The cache restores once per database and process, before the first server contact; each complete server load is
+saved. At spec scale (10,000 objects, 100,000 columns): save 55 ms p50, load 221 ms p50 including the lookup
+indexes, 1.5 MB on disk.
+
 ## Hosts
 
 | Host | How the catalogue is reached |
@@ -44,7 +64,7 @@ host (LSP / SSMS) ──► CatalogueCache ── EnsureFreshAsync / RefreshAsyn
 | Limit | Plan |
 |---|---|
 | `DbParameter.HasDefault` is false for T-SQL parameters with defaults (SQL Server reports defaults only for CLR routines) | Parse `sys.sql_modules.definition` with our parser when the binder needs it |
-| No persistence: every process start loads from the server | SQLite snapshot store keyed by `(server, database)` + token (roadmap Phase 2) |
+| Store keys ignore the login: right for Windows authentication (one store per Windows user) | S5 (SQL and Entra logins) adds the login to the key: two logins can see different objects |
 | No connection resolution in hosts yet | SSMS: per-document connection from S1 step 6 (F4); credentials per S5 |
 | Cross-database and linked-server names are not loaded | Binder resolves three- and four-part names on demand |
 
@@ -53,5 +73,8 @@ host (LSP / SSMS) ──► CatalogueCache ── EnsureFreshAsync / RefreshAsyn
 | Suite | What it proves |
 |---|---|
 | `CatalogueCacheTests` (fake provider, manual clock) | Objects-then-complete publication; single flight; probe throttling; reload on token change without downgrade; failure keeps the snapshot and backs off; a partial first load keeps its names; caller cancellation is isolated; manual refresh; per-database isolation |
+| `CatalogueCacheTests` (fake store) | The stored snapshot is served first and verified by a matching token without a reload; a changed token reloads while it serves and saves the new one; an unreachable server keeps it, unverified; read once, saved only after complete loads; a failing store never affects loading; another database's snapshot is ignored |
+| `SqliteCatalogueStoreTests` | Round trip of every field, unverified on return; case-insensitive keys; objects-only not saved; another format is a miss; unreadable payload dropped; damaged file recreated; unusable location disables the store; LRU eviction; two instances on one file under concurrent writes; log has no names |
+| `PersistenceTests` (LSP, two sessions on one store) | Next session with the server unreachable: `stored`, completion works, no `SQLC0201`. Reachable and unchanged: `ready` with no reload, and resolution warnings resume |
 | `SnapshotAndTypeNameTests` | Collation-aware lookup; one-part resolution; display type names |
 | `SqlServerProviderTests` (SQL Server 2025; CI job `sqlserver-integration`, locally with `SQLCOMPANION_TEST_SQL`) | Every object kind, columns (identity, computed, alias types, `max`, precision/scale), parameters and OUTPUT, return types, synonyms, foreign keys; token unchanged by data, changed by a non-latest drop; the cache over the real provider reloads after DDL; case-sensitive collation |

@@ -13,6 +13,7 @@
     <ProjectReference Include="..\SqlCompanion.Engine.Analysis\SqlCompanion.Engine.Analysis.csproj" />
     <ProjectReference Include="..\SqlCompanion.Engine.Binding\SqlCompanion.Engine.Binding.csproj" />
     <ProjectReference Include="..\SqlCompanion.Engine.Formatting\SqlCompanion.Engine.Formatting.csproj" />
+    <ProjectReference Include="..\SqlCompanion.Metadata.Sqlite\SqlCompanion.Metadata.Sqlite.csproj" />
     <ProjectReference Include="..\SqlCompanion.Metadata.SqlServer\SqlCompanion.Metadata.SqlServer.csproj" />
   </ItemGroup>
 </Project>

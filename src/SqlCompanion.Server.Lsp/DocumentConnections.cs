@@ -28,10 +28,11 @@ public sealed class DocumentConnections : ICatalogueSource, IDisposable
     /// <param name="provider">Null for SQL Server via <see cref="OpenAsync"/>; tests pass a fake.</param>
     /// <param name="log">Diagnostics sink (the server writes it to stderr, which hosts may copy into logs users share):
     /// never server, database, login or object names.</param>
-    public DocumentConnections(ICatalogueProvider? provider, Action<string> log)
+    /// <param name="store">Durable snapshots shared across engine processes; null keeps catalogues in memory only.</param>
+    public DocumentConnections(ICatalogueProvider? provider, Action<string> log, ICatalogueStore? store = null)
     {
         _log = log;
-        Cache = new CatalogueCache(provider ?? new SqlCompanion.Metadata.SqlServer.SqlServerCatalogueProvider(OpenAsync));
+        Cache = new CatalogueCache(provider ?? new SqlCompanion.Metadata.SqlServer.SqlServerCatalogueProvider(OpenAsync), store: store);
     }
 
     public CatalogueCache Cache { get; }
@@ -89,7 +90,13 @@ public sealed class DocumentConnections : ICatalogueSource, IDisposable
         }
 
         var status = Cache.GetStatus(entry.Key);
-        var state = status.Snapshot is null ? (status.LastError is null ? "loading" : "failed") : status.Loading ? "refreshing" : "ready";
+        // "stored": served from the local store and not yet confirmed by the server (offline, or still checking).
+        var state = status.Snapshot switch
+        {
+            null => status.LastError is null ? "loading" : "failed",
+            { IsVerified: false } => "stored",
+            _ => status.Loading ? "refreshing" : "ready",
+        };
         return new LspCatalogueStatus(
             state,
             entry.Key.Server,

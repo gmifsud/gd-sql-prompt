@@ -6,5 +6,6 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\SqlCompanion.Engine.Metadata\SqlCompanion.Engine.Metadata.csproj" />
     <ProjectReference Include="..\..\src\SqlCompanion.Metadata.SqlServer\SqlCompanion.Metadata.SqlServer.csproj" />
+    <ProjectReference Include="..\..\src\SqlCompanion.Metadata.Sqlite\SqlCompanion.Metadata.Sqlite.csproj" />
   </ItemGroup>
 </Project>

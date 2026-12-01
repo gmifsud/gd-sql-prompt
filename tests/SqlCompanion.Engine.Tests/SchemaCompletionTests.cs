@@ -128,6 +128,19 @@ public sealed class SchemaCompletionTests
         Assert.True(result.IsIncomplete);
     }
 
+    [Fact]
+    public async Task StoredSnapshot_StillCompletes_ButIsMarkedStale()
+    {
+        var stored = new CatalogueSnapshot(Catalogue.Connection, "t", DateTimeOffset.UnixEpoch, CatalogueCompleteness.Complete, false, "dbo", Catalogue.Schemas, Catalogue.Objects, [], [], isVerified: false);
+        var service = new SchemaCompletionService(new Source(stored));
+
+        var result = await service.GetCompletionsAsync(new DocumentSnapshot("file:///a.sql", 1, "SELECT * FROM "), 14, TestContext.Current.CancellationToken);
+
+        Assert.Contains(result.Items, i => i.Label == "Customer");
+        Assert.True(result.IsStale);
+        Assert.False((await new SchemaCompletionService(new Source(Catalogue)).GetCompletionsAsync(new DocumentSnapshot("file:///a.sql", 1, "SELECT * FROM "), 14, TestContext.Current.CancellationToken)).IsStale);
+    }
+
     [Theory]
     [InlineData("name:customer", 1)]
     [InlineData("name:sales.order", 2)]

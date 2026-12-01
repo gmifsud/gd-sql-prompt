@@ -28,6 +28,10 @@ public sealed record CatalogueStatus(CatalogueSnapshot? Snapshot, bool Loading, 
 /// connection timeout) is not hammered on every keystroke.</item>
 /// <item>The staleness token is read at most once per <see cref="CatalogueCacheOptions.MinProbeInterval"/> per
 /// database (S3: ≈ 15 ms locally, so per-keystroke probing would be wasteful).</item>
+/// <item>With an <see cref="ICatalogueStore"/>, the first load for a database publishes the stored snapshot before the
+/// server is contacted (unverified), then probes: a matching token verifies it without a reload; a different one
+/// reloads while the stored snapshot keeps serving; an unreachable server leaves it serving, unverified (CMP-014).
+/// Every complete load is saved. Store failures never affect loading.</item>
 /// </list>
 /// </remarks>
 public sealed class CatalogueCache : IDisposable
@@ -37,12 +41,18 @@ public sealed class CatalogueCache : IDisposable
     private readonly TimeProvider _time;
     private readonly ConcurrentDictionary<ConnectionKey, Entry> _entries = new();
     private readonly CancellationTokenSource _shutdown = new();
+    private readonly ICatalogueStore? _store;
 
-    public CatalogueCache(ICatalogueProvider provider, CatalogueCacheOptions? options = null, TimeProvider? time = null)
+    /// <param name="provider">Loads catalogues from the server.</param>
+    /// <param name="options">Probe interval; <see cref="CatalogueCacheOptions.Default"/> when null.</param>
+    /// <param name="time">Clock (tests).</param>
+    /// <param name="store">Durable snapshots across processes; null keeps everything in memory.</param>
+    public CatalogueCache(ICatalogueProvider provider, CatalogueCacheOptions? options = null, TimeProvider? time = null, ICatalogueStore? store = null)
     {
         _provider = provider ?? throw new ArgumentNullException(nameof(provider));
         _options = options ?? CatalogueCacheOptions.Default;
         _time = time ?? TimeProvider.System;
+        _store = store;
     }
 
     /// <summary>Raised after a new snapshot is published (outside any lock).</summary>
@@ -125,6 +135,7 @@ public sealed class CatalogueCache : IDisposable
         var cancellation = _shutdown.Token;
         try
         {
+            await RestoreAsync(entry, cancellation).ConfigureAwait(false);
             if (!force)
             {
                 var token = await _provider.GetStalenessTokenAsync(entry.Key, cancellation).ConfigureAwait(false);
@@ -137,22 +148,37 @@ public sealed class CatalogueCache : IDisposable
 
                 if (current is { Completeness: CatalogueCompleteness.Complete } && string.Equals(current.StalenessToken, token, StringComparison.Ordinal))
                 {
-                    return current;
+                    if (!current.IsVerified)
+                    {
+                        Publish(entry, current.AsVerified()); // the stored snapshot is current: no reload needed
+                    }
+
+                    return Volatile.Read(ref entry.Snapshot);
                 }
             }
 
+            CatalogueSnapshot? complete = null;
             await foreach (var snapshot in _provider.LoadAsync(entry.Key, cancellation).ConfigureAwait(false))
             {
                 Publish(entry, snapshot);
+                complete = snapshot.Completeness == CatalogueCompleteness.Complete ? snapshot : complete;
             }
 
+            CatalogueSnapshot? published;
             lock (entry)
             {
                 entry.LastError = null;
                 entry.LastFailure = null;
                 entry.LastProbe = _time.GetUtcNow();
-                return entry.Snapshot;
+                published = entry.Snapshot;
             }
+
+            if (complete is not null)
+            {
+                await SaveAsync(complete, cancellation).ConfigureAwait(false);
+            }
+
+            return published;
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
@@ -166,6 +192,67 @@ public sealed class CatalogueCache : IDisposable
                 entry.LastFailure = _time.GetUtcNow();
                 return entry.Snapshot; // keep serving what we had
             }
+        }
+    }
+
+    /// <summary>Once per database and process: publish the stored snapshot if nothing is cached yet.</summary>
+    private async Task RestoreAsync(Entry entry, CancellationToken cancellationToken)
+    {
+        if (_store is null)
+        {
+            return;
+        }
+
+        lock (entry)
+        {
+            if (entry.Restored || entry.Snapshot is not null)
+            {
+                entry.Restored = true;
+                return;
+            }
+
+            entry.Restored = true;
+        }
+
+        CatalogueSnapshot? stored;
+        try
+        {
+            stored = await _store.LoadAsync(entry.Key, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+        {
+            return; // a damaged store must not stop the server load
+        }
+
+        // Only an unverified, complete snapshot of this database: anything else would be trusted beyond its evidence.
+        if (stored is { IsVerified: false, Completeness: CatalogueCompleteness.Complete } && stored.Connection == entry.Key)
+        {
+            lock (entry)
+            {
+                if (entry.Snapshot is not null)
+                {
+                    return;
+                }
+            }
+
+            Publish(entry, stored);
+        }
+    }
+
+    private async Task SaveAsync(CatalogueSnapshot snapshot, CancellationToken cancellationToken)
+    {
+        if (_store is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _store.SaveAsync(snapshot, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+        {
+            // Persistence is an optimisation: the in-memory snapshot is already published.
         }
     }
 
@@ -193,5 +280,6 @@ public sealed class CatalogueCache : IDisposable
         public DateTimeOffset? LastProbe;
         public string? LastError;
         public DateTimeOffset? LastFailure;
+        public bool Restored;
     }
 }

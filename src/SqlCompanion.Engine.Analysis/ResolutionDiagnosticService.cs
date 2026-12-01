@@ -35,7 +35,8 @@ public static class ResolutionDiagnosticIds
 /// or a type name (<c>CAST(x AS int)</c>). Method calls (<c>x.value(…)</c>), longer chains and <c>$</c> pseudo-columns
 /// are skipped, as is a qualifier no visible source exposes (a schema, <c>inserted</c> in <c>OUTPUT</c>).</item>
 /// </list>
-/// Without a catalogue only document-declared sources are checked. Comparison is case-insensitive (lenient under a
+/// Without a catalogue, or with one read from the local store and not yet confirmed by the server, only
+/// document-declared sources are checked. Comparison is case-insensitive (lenient under a
 /// case-sensitive collation). Reads the shared syntax tree: no parse of its own.
 /// </remarks>
 public sealed class ResolutionDiagnosticService(ICatalogueSource catalogues) : IDiagnosticService
@@ -49,7 +50,9 @@ public sealed class ResolutionDiagnosticService(ICatalogueSource catalogues) : I
         ArgumentNullException.ThrowIfNull(document);
         cancellationToken.ThrowIfCancellationRequested();
         var tree = SyntaxTree.ParseShared(document.Text);
+        // An unverified (stored) snapshot may predate a CREATE TABLE: never claim a name is missing on its evidence.
         var catalogue = ContainsUse(tree) ? null : catalogues.GetCatalogue(document.Uri);
+        catalogue = catalogue is { IsVerified: true } ? catalogue : null;
         var walker = new Walker(tree, catalogue, cancellationToken);
         walker.Visit(tree.Root);
         return ValueTask.FromResult(walker.Found.ToImmutable());

@@ -92,9 +92,11 @@ public sealed class CatalogueSnapshot
         ImmutableArray<string> schemas,
         ImmutableArray<DbObject> objects,
         ImmutableArray<DbForeignKey> foreignKeys,
-        ImmutableArray<string> warnings)
+        ImmutableArray<string> warnings,
+        bool isVerified = true)
     {
         Connection = connection;
+        IsVerified = isVerified;
         StalenessToken = stalenessToken;
         LoadedAt = loadedAt;
         Completeness = completeness;
@@ -116,6 +118,13 @@ public sealed class CatalogueSnapshot
     }
 
     public ConnectionKey Connection { get; }
+
+    /// <summary>
+    /// True when this process has checked the snapshot against the server: loaded from it, or its staleness token
+    /// matched. A snapshot read from the local store is unverified until then — good enough for completion (marked
+    /// stale, CMP-014), not for diagnostics that claim a name does not exist (ANA-002).
+    /// </summary>
+    public bool IsVerified { get; }
 
     /// <summary>Compared with the provider's current token to detect a schema change.</summary>
     public string StalenessToken { get; }
@@ -154,6 +163,40 @@ public sealed class CatalogueSnapshot
     /// </summary>
     public DbObject? Resolve(string name) =>
         (DefaultSchema is null ? null : Find(DefaultSchema, name)) ?? Find("dbo", name);
+
+    /// <summary>The same snapshot, marked verified; shares the lookup indexes (no rebuild).</summary>
+    internal CatalogueSnapshot AsVerified() => IsVerified ? this : new CatalogueSnapshot(this);
+
+    private CatalogueSnapshot(CatalogueSnapshot unverified)
+    {
+        Connection = unverified.Connection;
+        StalenessToken = unverified.StalenessToken;
+        LoadedAt = unverified.LoadedAt;
+        Completeness = unverified.Completeness;
+        IsCaseSensitive = unverified.IsCaseSensitive;
+        DefaultSchema = unverified.DefaultSchema;
+        Schemas = unverified.Schemas;
+        Objects = unverified.Objects;
+        ForeignKeys = unverified.ForeignKeys;
+        Warnings = unverified.Warnings;
+        IsVerified = true;
+        _byQualifiedName = unverified._byQualifiedName;
+        _byName = unverified._byName;
+        _byId = unverified._byId;
+    }
+}
+
+/// <summary>
+/// Durable copies of complete snapshots, so a new process starts from the last known catalogue instead of the server
+/// (roadmap Phase 2). Implementations never throw for a missing, outdated or damaged entry: it is a cache.
+/// </summary>
+public interface ICatalogueStore
+{
+    /// <summary>The last complete snapshot saved for <paramref name="key"/>, unverified; null if none is usable.</summary>
+    ValueTask<CatalogueSnapshot?> LoadAsync(ConnectionKey key, CancellationToken cancellationToken);
+
+    /// <summary>Saves a complete snapshot, replacing the previous one for its database.</summary>
+    ValueTask SaveAsync(CatalogueSnapshot snapshot, CancellationToken cancellationToken);
 }
 
 /// <summary>Database-specific metadata loader (SQL Server / Azure SQL: <c>SqlCompanion.Metadata.SqlServer</c>).</summary>
