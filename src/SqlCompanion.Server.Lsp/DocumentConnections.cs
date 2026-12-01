@@ -26,7 +26,8 @@ public sealed class DocumentConnections : ICatalogueSource, IDisposable
     private readonly Action<string> _log;
 
     /// <param name="provider">Null for SQL Server via <see cref="OpenAsync"/>; tests pass a fake.</param>
-    /// <param name="log">Diagnostics sink (the server writes it to stderr).</param>
+    /// <param name="log">Diagnostics sink (the server writes it to stderr, which hosts may copy into logs users share):
+    /// never server, database, login or object names.</param>
     public DocumentConnections(ICatalogueProvider? provider, Action<string> log)
     {
         _log = log;
@@ -54,7 +55,7 @@ public sealed class DocumentConnections : ICatalogueSource, IDisposable
         var key = new ConnectionKey(settings.Server, settings.Database);
         _servers[settings.Server] = settings;
         _documents[uri] = (settings, key, null);
-        _log($"Catalogue: {uri} → {key}.");
+        _log($"Catalogue: {uri} → a Windows-authenticated connection."); // never server or database names: hosts share this log
         Nudge(key);
     }
 
@@ -103,7 +104,7 @@ public sealed class DocumentConnections : ICatalogueSource, IDisposable
 
     private void Nudge(ConnectionKey key) =>
         _ = Cache.EnsureFreshAsync(key).ContinueWith(
-            t => _log($"Catalogue: {key}: {t.Exception?.GetBaseException().Message}"),
+            t => _log($"Catalogue: load failed ({t.Exception?.GetBaseException().GetType().Name})."), // messages can name logins and databases
             CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted,
             TaskScheduler.Default);
