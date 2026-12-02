@@ -59,6 +59,51 @@ public sealed class SqliteCatalogueStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task Logins_HaveSeparateSnapshots_OfTheSameDatabase()
+    {
+        var store = Store();
+        await store.SaveAsync(Snapshot(Key with { Login = "alice" }, "alice-view"), Ct);
+        await store.SaveAsync(Snapshot(Key with { Login = "bob" }, "bob-view"), Ct);
+
+        Assert.Equal("alice-view", (await store.LoadAsync(Key with { Login = "ALICE" }, Ct))!.StalenessToken);
+        Assert.Equal("bob-view", (await store.LoadAsync(Key with { Login = "bob" }, Ct))!.StalenessToken);
+        Assert.Null(await store.LoadAsync(Key, Ct)); // Windows authentication: another principal again
+    }
+
+    [Fact]
+    public async Task ASchema1Store_IsReplaced_NotMisread()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(StorePath)!);
+        Execute("""
+            CREATE TABLE catalogue (server_key TEXT NOT NULL, database_key TEXT NOT NULL, format INTEGER NOT NULL,
+                staleness_token TEXT NOT NULL, loaded_at TEXT NOT NULL, saved_at TEXT NOT NULL, used_at TEXT NOT NULL,
+                payload BLOB NOT NULL, PRIMARY KEY (server_key, database_key)) WITHOUT ROWID;
+            INSERT INTO catalogue VALUES ('SRV', 'DB', 1, 't', '', '', '', x'00');
+            """); // what 0.11.x wrote: no login column, user_version 0
+        var store = Store();
+
+        await store.SaveAsync(Snapshot(Key, "t"), Ct);
+
+        Assert.Equal("t", (await store.LoadAsync(Key, Ct))!.StalenessToken);
+        Assert.Equal(2L, Scalar("PRAGMA user_version;"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM catalogue;"));
+    }
+
+    [Fact]
+    public async Task AStoreFromANewerVersion_IsLeftAlone_AndTheStoreTurnsItselfOff()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(StorePath)!);
+        Execute("CREATE TABLE future (x INTEGER); PRAGMA user_version = 99;");
+        var store = Store();
+
+        await store.SaveAsync(Snapshot(Key, "t"), Ct);
+
+        Assert.Null(await store.LoadAsync(Key, Ct));
+        Assert.Equal(99L, Scalar("PRAGMA user_version;"));
+        Assert.Contains(_log, line => line.Contains("unavailable", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task ObjectsOnlySnapshots_AreNotSaved()
     {
         var store = Store();

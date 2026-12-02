@@ -54,7 +54,12 @@ jobs:
         with:
           global-json-file: global.json
       - run: dotnet build tests/SqlCompanion.Metadata.Tests -c Release
+      - run: dotnet build tests/SqlCompanion.Server.Lsp.Tests -c Release
       - name: Metadata tests against SQL Server 2025
         env:
           SQLCOMPANION_TEST_SQL: Server=127.0.0.1,1433;Database=master;User Id=sa;Password=${{ env.SA_PASSWORD }};TrustServerCertificate=true
         run: dotnet test --project tests/SqlCompanion.Metadata.Tests -c Release --no-build
+      - name: SQL authentication tests against SQL Server 2025 (S5)
+        env:
+          SQLCOMPANION_TEST_SQL: Server=127.0.0.1,1433;Database=master;User Id=sa;Password=${{ env.SA_PASSWORD }};TrustServerCertificate=true
+        run: dotnet test --project tests/SqlCompanion.Server.Lsp.Tests -c Release --no-build

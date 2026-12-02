@@ -121,7 +121,11 @@ public sealed class LanguageServer : IDisposable
             parameters.TextDocument.Uri,
             parameters.Server is null || parameters.Database is null
                 ? null
-                : new ConnectionSettings(parameters.Server, parameters.Database, parameters.Authentication ?? "windows", parameters.Encrypt, parameters.TrustServerCertificate));
+                : new ConnectionSettings(parameters.Server, parameters.Database, parameters.Authentication ?? "windows", parameters.Encrypt, parameters.TrustServerCertificate)
+                {
+                    UserName = parameters.UserName,
+                    Password = parameters.Password,
+                });
 
         // Another database (or none) changes what resolves; a catalogue already cached raises no Updated event.
         Reanalyse([parameters.TextDocument.Uri]);

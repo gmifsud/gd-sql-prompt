@@ -40,7 +40,7 @@ host (LSP / SSMS) ──► CatalogueCache ── EnsureFreshAsync / RefreshAsyn
 
 | Decision | Choice | Why |
 |---|---|---|
-| Shape | One row per `(server, database)`: format number, staleness token, times, and the snapshot as Brotli-compressed JSON | A save replaces one row atomically; a format change is a miss, never a misread. A normalised schema buys SQL queries over metadata, which nothing needs yet |
+| Shape | One row per `(server, database, login)` (schema 2; an older schema is replaced): format number, staleness token, times, and the snapshot as Brotli-compressed JSON | A save replaces one row atomically; a format change is a miss, never a misread. A normalised schema buys SQL queries over metadata, which nothing needs yet |
 | Sharing | WAL mode, 10 s busy timeout | One engine process per SSMS instance, one file |
 | Trust | A stored snapshot is **unverified** (`CatalogueSnapshot.IsVerified`) until the server's staleness token matches it; then it is promoted without a reload | Completion uses it at once, marked stale (CMP-014); ANA-002 ignores it, so a table created since the last session is never reported missing |
 | Offline | An unreachable server leaves the stored snapshot serving, unverified; `sqlwc/catalogueStatus` reports `stored` | Disconnected assistance with stale context marked (CMP-014) |
@@ -56,7 +56,7 @@ indexes, 1.5 MB on disk.
 
 | Host | How the catalogue is reached |
 |---|---|
-| LSP (`sqlwc-lsp`) | `sqlwc/setConnection` per document (server, database, authentication, encryption); `DocumentConnections` maps documents to cache entries and serves `SchemaCompletionService`; `sqlwc/catalogueStatus` reports the state. Windows authentication only (S5) |
+| LSP (`sqlwc-lsp`) | `sqlwc/setConnection` per document (server, database, authentication, encryption); `DocumentConnections` maps documents to cache entries and serves `SchemaCompletionService`; `sqlwc/catalogueStatus` reports the state. Windows and SQL authentication (the window's own login and password, [S5](spikes/S5-credentials.md)); catalogues keyed by server, database and login. Entra ID not yet |
 | SSMS extension | `ConnectionTracker` reads the active query window's connection on activation and when completion starts (F4) and sends changes; the engine client re-sends connections after an engine restart |
 
 ## Known limits
@@ -64,7 +64,6 @@ indexes, 1.5 MB on disk.
 | Limit | Plan |
 |---|---|
 | `DbParameter.HasDefault` is false for T-SQL parameters with defaults (SQL Server reports defaults only for CLR routines) | Parse `sys.sql_modules.definition` with our parser when the binder needs it |
-| Store keys ignore the login: right for Windows authentication (one store per Windows user) | S5 (SQL and Entra logins) adds the login to the key: two logins can see different objects |
 | No connection resolution in hosts yet | SSMS: per-document connection from S1 step 6 (F4); credentials per S5 |
 | Cross-database and linked-server names are not loaded | Binder resolves three- and four-part names on demand |
 

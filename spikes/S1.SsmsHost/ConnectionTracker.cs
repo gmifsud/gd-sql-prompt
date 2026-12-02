@@ -14,7 +14,9 @@ namespace SqlCompanion.Spikes.S1;
 /// late-bound by name: S1 step 6) — and only while that query window is the active window, because the property
 /// follows the active window, Object Explorer included (S1 finding F4). Refreshed when a query window is activated
 /// and whenever completion starts, which also catches a database switch (drop-down or <c>USE</c>). The engine
-/// client sends only changes. Never reads a password.
+/// client sends only changes. For SQL authentication it passes the window's login and password, as SSMS holds them,
+/// to the engine (S5): the engine opens the same connection the window has, keeps the password in memory only, and
+/// neither side logs or stores it.
 /// </summary>
 internal static class ConnectionTracker
 {
@@ -109,7 +111,11 @@ internal static class ConnectionTracker
                 1 => "sql",
                 var other => "other:" + other,
             };
-            return new EngineQueryConnection(server!, database!, authentication, IsOn(options!["ENCRYPT_CONNECTION"]), IsOn(options["TRUST_SERVER_CERTIFICATE"]));
+            var sql = authentication == "sql";
+            return new EngineQueryConnection(
+                server!, database!, authentication, IsOn(options!["ENCRYPT_CONNECTION"]), IsOn(options["TRUST_SERVER_CERTIFICATE"]),
+                sql ? Read(info, "UserName") as string : null,
+                sql ? ReadPassword(info!) : null);
         }
         catch (Exception exception) when (exception is TargetInvocationException or InvalidCastException or ArgumentException or NotSupportedException)
         {
@@ -120,6 +126,41 @@ internal static class ConnectionTracker
             }
 
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Candidate members for the SQL login's password on <c>UIConnectionInfo</c>, public only (the S1 criterion); the
+    /// S5 probe in the diagnostics dialog reports which exist and are set. Null when none holds a password.
+    /// </summary>
+    internal static readonly string[] PasswordMembers = ["Password", "InMemoryPassword", "SecurePassword"];
+
+    private static string? ReadPassword(object info)
+    {
+        foreach (var name in PasswordMembers)
+        {
+            switch (Read(info, name))
+            {
+                case string { Length: > 0 } text:
+                    return text;
+                case System.Security.SecureString { Length: > 0 } secure:
+                    return Unprotect(secure);
+            }
+        }
+
+        return null;
+    }
+
+    private static string Unprotect(System.Security.SecureString secure)
+    {
+        var pointer = System.Runtime.InteropServices.Marshal.SecureStringToGlobalAllocUnicode(secure);
+        try
+        {
+            return System.Runtime.InteropServices.Marshal.PtrToStringUni(pointer) ?? string.Empty;
+        }
+        finally
+        {
+            System.Runtime.InteropServices.Marshal.ZeroFreeGlobalAllocUnicode(pointer);
         }
     }
 

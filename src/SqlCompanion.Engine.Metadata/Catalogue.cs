@@ -3,18 +3,28 @@ using System.Collections.Immutable;
 
 namespace SqlCompanion.Engine.Metadata;
 
-/// <summary>Identifies the scope of a metadata cache: one database on one server. Compared case-insensitively.</summary>
-public sealed record ConnectionKey(string Server, string Database)
+/// <summary>
+/// Identifies the scope of a metadata cache: one database on one server, seen by one login — two logins can see
+/// different objects. Compared case-insensitively.
+/// </summary>
+/// <param name="Server">Server name as the host reports it.</param>
+/// <param name="Database">Database name.</param>
+/// <param name="Login">The SQL or Entra login; empty for Windows authentication, where the engine process runs as the
+/// Windows user and one store belongs to one Windows user.</param>
+public sealed record ConnectionKey(string Server, string Database, string Login = "")
 {
     public bool Equals(ConnectionKey? other) =>
         other is not null
         && string.Equals(Server, other.Server, StringComparison.OrdinalIgnoreCase)
-        && string.Equals(Database, other.Database, StringComparison.OrdinalIgnoreCase);
+        && string.Equals(Database, other.Database, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(Login, other.Login, StringComparison.OrdinalIgnoreCase);
 
     public override int GetHashCode() => HashCode.Combine(
-        StringComparer.OrdinalIgnoreCase.GetHashCode(Server), StringComparer.OrdinalIgnoreCase.GetHashCode(Database));
+        StringComparer.OrdinalIgnoreCase.GetHashCode(Server),
+        StringComparer.OrdinalIgnoreCase.GetHashCode(Database),
+        StringComparer.OrdinalIgnoreCase.GetHashCode(Login));
 
-    public override string ToString() => $"{Server}/{Database}";
+    public override string ToString() => Login.Length == 0 ? $"{Server}/{Database}" : $"{Server}/{Database} as {Login}";
 }
 
 public enum DbObjectKind

@@ -59,6 +59,17 @@ public sealed class EngineConnectionTests : IDisposable
     }
 
     [Fact]
+    public void QueryConnections_NeverPrintThePassword_AndAChangedPasswordIsAChange()
+    {
+        var first = new EngineQueryConnection("srv", "db", "sql", true, false, "alice", "pa55-one");
+        var renewed = new EngineQueryConnection("srv", "db", "sql", true, false, "alice", "pa55-two");
+
+        Assert.DoesNotContain("pa55", first.ToString(), StringComparison.Ordinal);
+        Assert.NotEqual(first, renewed); // re-sent to the engine, which then uses the new password
+        Assert.Equal(first, new EngineQueryConnection("srv", "db", "sql", true, false, "ALICE", "pa55-one"));
+    }
+
+    [Fact]
     public void Handshake_CapturesTheEnginesBuild_IncludingItsCommit()
     {
         Assert.Null(_engine.ServerVersion);

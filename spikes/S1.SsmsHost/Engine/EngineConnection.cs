@@ -61,14 +61,24 @@ public sealed class EngineCompletionItem
 /// <summary>A query window's connection as the host reports it; sent to the engine as <c>sqlwc/setConnection</c>.</summary>
 public sealed class EngineQueryConnection : IEquatable<EngineQueryConnection>
 {
-    public EngineQueryConnection(string server, string database, string authentication, bool encrypt, bool trustServerCertificate)
+    public EngineQueryConnection(
+        string server, string database, string authentication, bool encrypt, bool trustServerCertificate, string? userName = null, string? password = null)
     {
         Server = server;
         Database = database;
         Authentication = authentication;
         Encrypt = encrypt;
         TrustServerCertificate = trustServerCertificate;
+        UserName = userName;
+        Password = password;
     }
+
+    /// <summary>SQL authentication: the window's login.</summary>
+    public string? UserName { get; }
+
+    /// <summary>SQL authentication: the window's password, as SSMS holds it (S5). Sent to the engine over its private
+    /// stdio pipe; never logged, never printed by <see cref="ToString"/>.</summary>
+    public string? Password { get; }
 
     public string Server { get; }
 
@@ -87,13 +97,16 @@ public sealed class EngineQueryConnection : IEquatable<EngineQueryConnection>
         && string.Equals(Database, other.Database, StringComparison.OrdinalIgnoreCase)
         && string.Equals(Authentication, other.Authentication, StringComparison.Ordinal)
         && Encrypt == other.Encrypt
-        && TrustServerCertificate == other.TrustServerCertificate;
+        && TrustServerCertificate == other.TrustServerCertificate
+        && string.Equals(UserName, other.UserName, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(Password, other.Password, StringComparison.Ordinal); // a new password must reach the engine
 
     public override bool Equals(object? obj) => Equals(obj as EngineQueryConnection);
 
     public override int GetHashCode() => StringComparer.OrdinalIgnoreCase.GetHashCode(Server) ^ StringComparer.OrdinalIgnoreCase.GetHashCode(Database);
 
-    public override string ToString() => $"{Server}/{Database} ({Authentication})";
+    /// <summary>For the diagnostics dialog only: names the server and database, never the password.</summary>
+    public override string ToString() => $"{Server}/{Database} ({Authentication}{(UserName is null ? string.Empty : ", login " + UserName)}{(Password is null ? string.Empty : ", password from SSMS")})";
 }
 
 /// <summary>A replacement of <see cref="Length"/> characters at <see cref="Start"/>, in the text that was formatted.</summary>
@@ -605,7 +618,7 @@ public sealed class EngineConnection : IDisposable
             document.Connection = connection;
         }
 
-        _log($"Connection for {uri}: {(connection?.ToString() ?? "none")}.");
+        _log($"Connection for {uri}: {(connection is null ? "none" : connection.Authentication + (connection.Password is null ? string.Empty : ", password from SSMS"))}."); // the log is shared: no names
         _ = Task.Run(() => SendConnectionAsync(uri, connection));
     }
 
@@ -618,6 +631,8 @@ public sealed class EngineConnection : IDisposable
             authentication = connection?.Authentication,
             encrypt = connection?.Encrypt ?? false,
             trustServerCertificate = connection?.TrustServerCertificate ?? false,
+            userName = connection?.UserName,
+            password = connection?.Password,
         }));
 
     /// <summary>The engine's catalogue state for <paramref name="uri"/>, as one line for diagnostics.</summary>

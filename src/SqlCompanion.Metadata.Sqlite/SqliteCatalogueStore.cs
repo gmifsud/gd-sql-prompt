@@ -9,7 +9,7 @@ using SqlCompanion.Engine.Metadata;
 namespace SqlCompanion.Metadata.Sqlite;
 
 /// <summary>
-/// Complete catalogue snapshots in a local SQLite database, one row per <c>(server, database)</c>: the snapshot is a
+/// Complete catalogue snapshots in a local SQLite database, one row per <c>(server, database, login)</c>: the snapshot is a
 /// Brotli-compressed JSON document with a format number, so a save replaces it atomically and a format change simply
 /// misses. WAL mode and a busy timeout let several engine processes (one per SSMS instance) share the file.
 /// </summary>
@@ -24,6 +24,7 @@ public sealed class SqliteCatalogueStore : ICatalogueStore
     /// <summary>Payload format; bump on any change to <see cref="StoredCatalogue"/> or its types.</summary>
     internal const int Format = 1;
 
+    private const int SchemaVersion = 2;
     private const int SqliteCorrupt = 11;
     private const int SqliteNotADatabase = 26;
 
@@ -119,7 +120,7 @@ public sealed class SqliteCatalogueStore : ICatalogueStore
     {
         using var connection = Connect();
         using var select = connection.CreateCommand();
-        select.CommandText = "SELECT format, payload FROM catalogue WHERE server_key = $server AND database_key = $database;";
+        select.CommandText = "SELECT format, payload FROM catalogue WHERE server_key = $server AND database_key = $database AND login_key = $login;";
         AddKey(select, key);
         int format;
         byte[] payload;
@@ -147,7 +148,7 @@ public sealed class SqliteCatalogueStore : ICatalogueStore
         catch (Exception exception) when (exception is JsonException or InvalidDataException or NotSupportedException)
         {
             _log($"Catalogue store: unreadable entry dropped ({exception.GetType().Name}).");
-            Execute(connection, "DELETE FROM catalogue WHERE server_key = $server AND database_key = $database;", key);
+            Execute(connection, "DELETE FROM catalogue WHERE server_key = $server AND database_key = $database AND login_key = $login;", key);
             return null;
         }
 
@@ -158,7 +159,7 @@ public sealed class SqliteCatalogueStore : ICatalogueStore
 
         using (var touch = connection.CreateCommand())
         {
-            touch.CommandText = "UPDATE catalogue SET used_at = $now WHERE server_key = $server AND database_key = $database;";
+            touch.CommandText = "UPDATE catalogue SET used_at = $now WHERE server_key = $server AND database_key = $database AND login_key = $login;";
             AddKey(touch, key);
             touch.Parameters.AddWithValue("$now", Now());
             touch.ExecuteNonQuery();
@@ -190,9 +191,9 @@ public sealed class SqliteCatalogueStore : ICatalogueStore
         {
             upsert.Transaction = transaction;
             upsert.CommandText = """
-                INSERT INTO catalogue (server_key, database_key, format, staleness_token, loaded_at, saved_at, used_at, payload)
-                VALUES ($server, $database, $format, $token, $loaded, $now, $now, $payload)
-                ON CONFLICT (server_key, database_key) DO UPDATE SET
+                INSERT INTO catalogue (server_key, database_key, login_key, format, staleness_token, loaded_at, saved_at, used_at, payload)
+                VALUES ($server, $database, $login, $format, $token, $loaded, $now, $now, $payload)
+                ON CONFLICT (server_key, database_key, login_key) DO UPDATE SET
                     format = excluded.format, staleness_token = excluded.staleness_token, loaded_at = excluded.loaded_at,
                     saved_at = excluded.saved_at, used_at = excluded.used_at, payload = excluded.payload;
                 """;
@@ -209,8 +210,8 @@ public sealed class SqliteCatalogueStore : ICatalogueStore
         {
             evict.Transaction = transaction;
             evict.CommandText = """
-                DELETE FROM catalogue WHERE (server_key, database_key) NOT IN
-                    (SELECT server_key, database_key FROM catalogue ORDER BY used_at DESC LIMIT $capacity);
+                DELETE FROM catalogue WHERE (server_key, database_key, login_key) NOT IN
+                    (SELECT server_key, database_key, login_key FROM catalogue ORDER BY used_at DESC LIMIT $capacity);
                 """;
             evict.Parameters.AddWithValue("$capacity", _capacity);
             evict.ExecuteNonQuery();
@@ -246,24 +247,53 @@ public sealed class SqliteCatalogueStore : ICatalogueStore
         return _state == State.Ready;
     }
 
+    /// <summary>
+    /// Schema 2 keys by login as well (S5). An older schema is dropped — the store is a cache — inside one transaction,
+    /// so two engines starting together cannot interleave; a newer schema belongs to a newer engine and is left alone.
+    /// </summary>
     private void CreateSchema()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         using var connection = Connect();
         Execute(connection, "PRAGMA journal_mode = WAL;");
-        Execute(connection, """
-            CREATE TABLE IF NOT EXISTS catalogue (
-                server_key      TEXT    NOT NULL,
-                database_key    TEXT    NOT NULL,
-                format          INTEGER NOT NULL,
-                staleness_token TEXT    NOT NULL,
-                loaded_at       TEXT    NOT NULL,
-                saved_at        TEXT    NOT NULL,
-                used_at         TEXT    NOT NULL,
-                payload         BLOB    NOT NULL,
-                PRIMARY KEY (server_key, database_key)
-            ) WITHOUT ROWID;
-            """);
+        using var transaction = connection.BeginTransaction(deferred: false);
+        long version;
+        using (var read = connection.CreateCommand())
+        {
+            read.Transaction = transaction;
+            read.CommandText = "PRAGMA user_version;";
+            version = (long)read.ExecuteScalar()!;
+        }
+
+        if (version > SchemaVersion)
+        {
+            throw new IOException("The catalogue store was written by a newer version.");
+        }
+
+        if (version < SchemaVersion)
+        {
+            using var migrate = connection.CreateCommand();
+            migrate.Transaction = transaction;
+            migrate.CommandText = $"""
+                DROP TABLE IF EXISTS catalogue;
+                CREATE TABLE catalogue (
+                    server_key      TEXT    NOT NULL,
+                    database_key    TEXT    NOT NULL,
+                    login_key       TEXT    NOT NULL,
+                    format          INTEGER NOT NULL,
+                    staleness_token TEXT    NOT NULL,
+                    loaded_at       TEXT    NOT NULL,
+                    saved_at        TEXT    NOT NULL,
+                    used_at         TEXT    NOT NULL,
+                    payload         BLOB    NOT NULL,
+                    PRIMARY KEY (server_key, database_key, login_key)
+                ) WITHOUT ROWID;
+                PRAGMA user_version = {SchemaVersion};
+                """;
+            migrate.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
     }
 
     private bool Recreate()
@@ -311,6 +341,7 @@ public sealed class SqliteCatalogueStore : ICatalogueStore
     {
         command.Parameters.AddWithValue("$server", key.Server.ToUpperInvariant());
         command.Parameters.AddWithValue("$database", key.Database.ToUpperInvariant());
+        command.Parameters.AddWithValue("$login", key.Login.ToUpperInvariant());
     }
 
     private static bool IsDamaged(SqliteException exception) =>

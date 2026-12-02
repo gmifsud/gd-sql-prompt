@@ -33,8 +33,23 @@ public sealed record DocumentRangeFormattingParams(TextDocumentIdentifier TextDo
 public sealed record LspTextEdit(LspRange Range, string NewText);
 
 /// <summary><c>sqlwc/setConnection</c>: the document's server and database; a null server clears it.</summary>
+/// <summary>
+/// <c>sqlwc/setConnection</c>. For SQL authentication the host passes the login and password of its own connection
+/// (S5: SSMS already holds them); the engine keeps them in memory only and never logs or stores them.
+/// </summary>
 public sealed record SetConnectionParams(
-    TextDocumentIdentifier TextDocument, string? Server, string? Database, string? Authentication, bool Encrypt, bool TrustServerCertificate);
+    TextDocumentIdentifier TextDocument,
+    string? Server,
+    string? Database,
+    string? Authentication,
+    bool Encrypt,
+    bool TrustServerCertificate,
+    string? UserName = null,
+    string? Password = null)
+{
+    /// <summary>Never prints the password (a record prints every member by default).</summary>
+    public override string ToString() => $"{Server}/{Database} ({Authentication}{(Password is null ? string.Empty : ", password supplied")})";
+}
 
 public sealed record CatalogueStatusParams(TextDocumentIdentifier TextDocument);
 

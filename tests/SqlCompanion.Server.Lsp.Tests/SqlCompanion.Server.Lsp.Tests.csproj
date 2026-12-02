@@ -1,4 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- SqlAuthenticationTests open real connections: Microsoft.Data.SqlClient refuses invariant globalization (S3 F6). -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\SqlCompanion.Server.Lsp\SqlCompanion.Server.Lsp.csproj" />
   </ItemGroup>

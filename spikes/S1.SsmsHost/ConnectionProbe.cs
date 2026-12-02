@@ -16,7 +16,8 @@ namespace SqlCompanion.Spikes.S1;
 /// criterion is "no reflection on non-public types", or a documented blast radius.
 /// </summary>
 /// <remarks>
-/// Never reads a password. Advanced options are listed by key only (values may be sensitive), except DATABASE.
+/// Never shows a credential: the S5 section reports, for each credential-related member, its type and whether it is
+/// set — never its value. Advanced options are listed by key only (values may be sensitive), except DATABASE.
 /// Server, database and user names are redacted in the log and shown only in the dialog.
 /// </remarks>
 internal static class ConnectionProbe
@@ -95,6 +96,89 @@ internal static class ConnectionProbe
         {
             lines.Add("  AdvancedOptions: not a NameValueCollection or missing");
         }
+
+        DescribeCredentialMembers(info, lines);
+    }
+
+    private static readonly string[] CredentialWords =
+        ["password", "token", "secret", "credential", "azure", "activedirectory", "entra", "tenant", "account", "mfa", "authentication", "certificate"];
+
+    /// <summary>
+    /// S5: which credential-related members exist on <paramref name="target"/>, public or not, their types, and whether
+    /// each is set. Values are never shown, except an authentication kind (a number or enum, not a secret).
+    /// </summary>
+    private static void DescribeCredentialMembers(object target, List<string> lines)
+    {
+        var type = target.GetType();
+        lines.Add($"  S5 credential members of {type.Name}:");
+        var members = type.GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+            .Where(p => p.GetIndexParameters().Length == 0 && CredentialWords.Any(w => p.Name.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0))
+            .OrderBy(p => p.Name, StringComparer.Ordinal)
+            .ToList();
+        if (members.Count == 0)
+        {
+            lines.Add("    (none)");
+        }
+
+        foreach (var property in members)
+        {
+            string state;
+            try
+            {
+                var value = property.GetValue(target);
+                var isKind = property.Name.IndexOf("Authentication", StringComparison.OrdinalIgnoreCase) >= 0
+                    && (property.PropertyType.IsEnum || property.PropertyType == typeof(int));
+                state = value switch
+                {
+                    null => "null",
+                    string { Length: 0 } => "empty",
+                    System.Security.SecureString { Length: 0 } => "empty",
+                    _ when isKind => $"= {value} ({value.GetType().Name})",
+                    _ => "SET",
+                };
+            }
+            catch (TargetInvocationException exception)
+            {
+                state = $"threw {exception.InnerException?.GetType().Name}";
+            }
+
+            var access = property.GetMethod?.IsPublic == true ? "public" : "NON-PUBLIC";
+            lines.Add($"    {property.Name} ({access} {property.PropertyType.Name}): {state}");
+        }
+    }
+
+    /// <summary>
+    /// S5: how the window's own connection authenticated — the connection string's keys, its <c>Authentication</c>
+    /// keyword (the Entra method; not a secret) and whether an access token or credential object is attached. Other
+    /// values are never shown: with Persist Security Info the string could hold a password.
+    /// </summary>
+    private static void DescribeConnectionAuthentication(object connection, List<string> lines)
+    {
+        var type = connection.GetType();
+        lines.Add($"  S5 window connection: {type.FullName}");
+        if (Read(connection, "ConnectionString") is string text)
+        {
+            var builder = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = text };
+            var keys = builder.Keys.Cast<string>().OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ToList();
+            lines.Add($"    connection string keys: {string.Join(", ", keys)}");
+            var method = keys.FirstOrDefault(k => k.Equals("Authentication", StringComparison.OrdinalIgnoreCase));
+            lines.Add($"    Authentication keyword: {(method is null ? "(absent)" : builder[method])}");
+        }
+
+        foreach (var name in new[] { "AccessToken", "Credential", "AccessTokenCallback" })
+        {
+            var property = type.GetProperty(name, BindingFlags.Public | BindingFlags.Instance);
+            object? value = null;
+            try
+            {
+                value = property?.GetValue(connection);
+            }
+            catch (TargetInvocationException)
+            {
+            }
+
+            lines.Add($"    {name}: {(property is null ? "(no such member)" : value is null ? "null" : value is string { Length: 0 } ? "empty" : "SET")}");
+        }
     }
 
     /// <summary>The query window's own automation object — a lead for the <b>current</b> database if UIConnectionInfo only holds the initial one.</summary>
@@ -125,7 +209,8 @@ internal static class ConnectionProbe
         }
 
         // The window's own connection: ADO.NET updates Database from the server on USE / drop-down changes, so this
-        // is the candidate for the *current* database. Read-only: never opens it, never reads ConnectionString.
+        // is the candidate for the *current* database. Read-only: never opens it; the connection string is read for
+        // its keys and authentication method only (S5).
         var connection = Get(value, type, "Connection", lines);
         if (connection is System.Data.IDbConnection db)
         {
@@ -134,6 +219,8 @@ internal static class ConnectionProbe
             {
                 lines.Add($"  Connection.DataSource = {Show(common.DataSource, redact)}");
             }
+
+            DescribeConnectionAuthentication(connection, lines);
         }
         else if (connection is not null)
         {

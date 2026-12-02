@@ -9,6 +9,7 @@ namespace SqlCompanion.Server.Lsp.Tests;
 public sealed class CatalogueTests : IAsyncDisposable
 {
     private const string Uri = "file:///C:/Temp/SQLQuery1.sql";
+    private const string Uri2 = "file:///C:/Temp/SQLQuery2.sql";
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
     private readonly JsonRpc _client;
@@ -45,7 +46,44 @@ public sealed class CatalogueTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task SqlAuthentication_IsReportedAsUnsupported_AndCompletionStaysKeywordOnly()
+    public async Task SqlAuthentication_WithTheHostsCredentials_LoadsACatalogueScopedToTheLogin()
+    {
+        await OpenAsync("SELECT * FROM ");
+        await SetConnectionAsync("sql", "alice", "alice-secret");
+        Assert.Equal("ready", (await WaitForStateAsync("ready")).State);
+
+        await _client.NotifyWithParameterObjectAsync("textDocument/didOpen", new { textDocument = new { uri = Uri2, languageId = "sql", version = 1, text = "SELECT 1" } });
+        await SetConnectionAsync("sql", "bob", "bob-secret", Uri2);
+        Assert.Equal("ready", (await WaitForStateAsync("ready", Uri2)).State);
+
+        Assert.Equal(["alice", "bob"], _provider.Logins.Order(StringComparer.Ordinal)); // one catalogue per login
+        Assert.Contains((await CompleteAsync(0, 14)).Items, i => i.Label == "Customer");
+    }
+
+    [Fact]
+    public async Task EntraAuthentication_IsReportedAsUnsupported()
+    {
+        await OpenAsync("SELECT 1");
+        await SetConnectionAsync("other:5");
+
+        var status = await StatusAsync();
+        Assert.Equal("unsupported", status.State);
+        Assert.Contains("S5", status.Error, StringComparison.Ordinal);
+        Assert.Equal(0, _provider.Loads);
+    }
+
+    [Fact]
+    public void Passwords_NeverAppearWhenConnectionsArePrinted()
+    {
+        var parameters = new SetConnectionParams(new TextDocumentIdentifier(Uri), "srv", "db", "sql", true, false, "alice", "s3cr3t-pa55");
+        var settings = new ConnectionSettings("srv", "db", "sql", true, false) { UserName = "alice", Password = "s3cr3t-pa55" };
+
+        Assert.DoesNotContain("s3cr3t-pa55", parameters.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("s3cr3t-pa55", settings.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SqlAuthentication_WithoutAPassword_IsReportedAsUnsupported_AndCompletionStaysKeywordOnly()
     {
         await OpenAsync("SELECT * FROM ");
         await SetConnectionAsync("sql");
@@ -96,26 +134,28 @@ public sealed class CatalogueTests : IAsyncDisposable
         await _client.NotifyWithParameterObjectAsync("textDocument/didOpen", new { textDocument = new { uri = Uri, languageId = "sql", version = 1, text } });
     }
 
-    private Task SetConnectionAsync(string authentication) =>
+    private Task SetConnectionAsync(string authentication, string? userName = null, string? password = null, string uri = Uri) =>
         _client.NotifyWithParameterObjectAsync("sqlwc/setConnection", new
         {
-            textDocument = new { uri = Uri },
+            textDocument = new { uri },
             server = ".\\SQL2025",
             database = "Shop",
             authentication,
             encrypt = true,
             trustServerCertificate = true,
+            userName,
+            password,
         });
 
-    private Task<LspCatalogueStatus> StatusAsync() =>
-        _client.InvokeWithParameterObjectAsync<LspCatalogueStatus>("sqlwc/catalogueStatus", new { textDocument = new { uri = Uri } }, Ct);
+    private Task<LspCatalogueStatus> StatusAsync(string uri = Uri) =>
+        _client.InvokeWithParameterObjectAsync<LspCatalogueStatus>("sqlwc/catalogueStatus", new { textDocument = new { uri } }, Ct);
 
-    private async Task<LspCatalogueStatus> WaitForStateAsync(string state)
+    private async Task<LspCatalogueStatus> WaitForStateAsync(string state, string uri = Uri)
     {
         var deadline = DateTime.UtcNow + Timeout;
         while (true)
         {
-            var status = await StatusAsync();
+            var status = await StatusAsync(uri);
             if (status.State == state || DateTime.UtcNow > deadline)
             {
                 Assert.Equal(state, status.State);
@@ -161,11 +201,14 @@ public sealed class CatalogueTests : IAsyncDisposable
 
         public int Loads => Volatile.Read(ref _loads);
 
+        public System.Collections.Concurrent.ConcurrentBag<string> Logins { get; } = [];
+
         public ValueTask<string> GetStalenessTokenAsync(ConnectionKey connection, CancellationToken cancellationToken) => ValueTask.FromResult("t1");
 
         public async IAsyncEnumerable<CatalogueSnapshot> LoadAsync(ConnectionKey connection, [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref _loads);
+            Logins.Add(connection.Login);
             await Task.Yield();
             yield return new CatalogueSnapshot(
                 connection, "t1", DateTimeOffset.UnixEpoch, CatalogueCompleteness.Complete, false, "dbo", ["dbo"],
