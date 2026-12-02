@@ -6,6 +6,7 @@ Prototype for the [S1 protocol](../../docs/spikes/S1-ssms-host.md). **Not for pr
 |---|---|---|
 | 1 | 0.1.0 | Loads into SSMS 22 (SSMS 21 dropped by ADR-0005), logs host facts and editor content types, adds **Tools → SQL Companion: S1 diagnostics** |
 | 2 | 0.2.0 | Runs the engine (`sqlwc-lsp`, .NET 10) **out of process** and shows its diagnostics as squiggles in query windows; restarts it if it dies |
+| 11b | 0.11.1 | No resolution warning on a name still being typed (`FROM dbo.`) |
 | 11 | 0.11.0 | **Catalogue persistence**: the engine keeps each database's last catalogue in `%LOCALAPPDATA%\SqlCompanion\catalogue.db`; a new SSMS session completes at once from it, and offline too (*S1 diagnostics* shows `stored` until the server confirms it) |
 | 10 | 0.10.0 | **Resolution warnings** (ANA-002, green squiggles): unknown tables and views, and `alias.column` where the source has no such column; refreshed when the catalogue loads or the connection changes |
 | 9d | 0.9.3 | Engine parses each document version once and shares the tree between diagnostics, completion and formatting: completion on a 5,000-line script p95 ≈ 15 ms (was ≈ 115 ms) |

@@ -19,6 +19,7 @@ under a case-sensitive collation.
 
 | Case | Why |
 |---|---|
+| A name ending in a dot (`FROM dbo.`) | Still being typed: a squiggle there would flash on every pause |
 | CTEs in scope, `#temp` and `##global` tables, table variables, `inserted`/`deleted` | Not catalogue objects |
 | The `sys` and `INFORMATION_SCHEMA` schemas, `sys…` names (`sysobjects`) | System objects are not in the catalogue (`is_ms_shipped = 0`) |
 | Three-part names in another database, linked-server names | Not this catalogue |

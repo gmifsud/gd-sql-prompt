@@ -24,7 +24,7 @@ public static class ResolutionDiagnosticIds
 /// <list type="bullet">
 /// <item><b>Objects</b> (<see cref="ResolutionDiagnosticIds.UnresolvedObject"/>): table sources in <c>FROM</c>,
 /// <c>JOIN</c>, DML targets and <c>MERGE … USING</c>, checked against the catalogue (an objects-only snapshot is
-/// enough). Not checked: CTEs in scope, temp tables, table variables, <c>inserted</c>/<c>deleted</c>, the <c>sys</c>
+/// enough). Not checked: a name ending in a dot (still being typed), CTEs in scope, temp tables, table variables, <c>inserted</c>/<c>deleted</c>, the <c>sys</c>
 /// and <c>INFORMATION_SCHEMA</c> schemas and <c>sys…</c> names, other databases and linked servers, a DML target that
 /// names an alias, names the document creates or alters, and every object when the document contains <c>USE</c>
 /// (statements may run against another database).</item>
@@ -98,6 +98,11 @@ public sealed class ResolutionDiagnosticService(ICatalogueSource catalogues) : I
             if (source.ChildNodes().FirstOrDefault(n => n.Kind == SyntaxKind.MultipartName) is not { } name)
             {
                 return;
+            }
+
+            if (name.ChildTokens().LastOrDefault() is { Kind: SyntaxKind.DotToken })
+            {
+                return; // `FROM dbo.▌`: still being typed, not a name to resolve
             }
 
             var parts = CompletionContextResolver.NameParts(name);

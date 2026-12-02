@@ -83,6 +83,8 @@ public sealed class ResolutionDiagnosticsTests
     [InlineData("SELECT * FROM sysobjects;")]
     [InlineData("SELECT * FROM msdb.dbo.backupset;")]
     [InlineData("SELECT * FROM msdb..backupset;")]
+    [InlineData("SELECT * FROM dbo.")] // still being typed
+    [InlineData("SELECT * FROM dbo.Customer AS c JOIN sales.")]
     [InlineData("SELECT * FROM LinkedSrv.Db.dbo.T;")]
     [InlineData("SELECT * FROM OPENJSON(@j) AS j;")]
     [InlineData("SELECT * FROM STRING_SPLIT('a,b', ',') AS s;")]
