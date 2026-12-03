@@ -102,6 +102,29 @@ public sealed class SchemaCompletionTests
     }
 
     [Fact]
+    public async Task SelectListBeforeItsFrom_OffersTables_ThenTheirColumnsAfterADot()
+    {
+        var items = await ItemsAsync("SELECT |");
+        Assert.Contains(items, i => i.Label == "Customer" && i.Kind == CompletionItemKind.Table);
+        Assert.Contains(items, i => i.Label == "sales.OrderTotals" && i.Kind == CompletionItemKind.View);
+        Assert.DoesNotContain(items, i => i.Label == "sales.OrdersFor"); // a table-valued function needs a FROM
+        Assert.DoesNotContain(items, i => i.Label == "GetCustomer");
+
+        Assert.Equal(["Id", "Name"], (await LabelsAsync("SELECT Customer.|")).Order(StringComparer.Ordinal));
+        Assert.Contains("[Total Amount]", await LabelsAsync("SELECT Id, sales.[Order].|"));
+    }
+
+    [Fact]
+    public async Task SelectListWithAFrom_OffersItsColumns_NotEveryTable()
+    {
+        var labels = await LabelsAsync("SELECT | FROM sales.[Order]");
+
+        Assert.Contains("CustomerId", labels);
+        Assert.DoesNotContain("Customer", labels);
+        Assert.DoesNotContain(await LabelsAsync("SELECT * FROM dbo.Customer WHERE Id IN (SELECT | FROM sales.[Order])"), l => l == "sales.OrderTotals");
+    }
+
+    [Fact]
     public async Task WithoutACatalogue_ItIsKeywordCompletion()
     {
         var service = new SchemaCompletionService(new Source(null));

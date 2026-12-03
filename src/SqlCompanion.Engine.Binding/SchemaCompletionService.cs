@@ -22,7 +22,8 @@ public interface ICatalogueSource
 /// <item>Where a table is expected (<c>FROM</c>, <c>JOIN</c>, DML targets): schemas, plus tables, views, table-valued
 /// functions and synonyms — one-part names for the default schema and <c>dbo</c>, two-part names elsewhere.</item>
 /// <item>After <c>EXEC</c>: procedures.</item>
-/// <item>Elsewhere in a query: the columns of every source in scope, and the source names themselves.</item>
+/// <item>Elsewhere in a query: the columns of every source in scope, and the source names themselves. In a select
+/// list written before its <c>FROM</c>: tables, views and synonyms too, so <c>Customer.</c> leads to its columns.</item>
 /// </list>
 /// Names that are not regular identifiers are bracketed (<c>[Order]</c>, <c>[Order Details]</c>). Derived tables and
 /// table variables have no catalogue columns yet (the scope-graph binder adds them).
@@ -74,6 +75,12 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues) : IComp
             {
                 items.Add(new CompletionItem(Quote(source.ExposedName), CompletionItemKind.Table, source.Descriptor));
                 items.AddRange((binder.ColumnsOf(source) ?? []).Select(c => Column(c, source.ExposedName)));
+            }
+
+            // SELECT ▌ written before its FROM: offer the tables, so `Customer.` then lists that table's columns.
+            if (catalogue is not null && context.Clause == CompletionClause.SelectList && IsWithoutFrom(context.Scope))
+            {
+                items.AddRange(Objects(catalogue, o => o.Kind is DbObjectKind.Table or DbObjectKind.View or DbObjectKind.Synonym));
             }
         }
 
@@ -153,6 +160,10 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues) : IComp
         var type = column.DataType is null ? string.Empty : " " + column.DataType;
         return new(Quote(column.Name), CompletionItemKind.Column, $"{source}.{column.Name}{type}{nullability}");
     }
+
+    /// <summary>A query block with no <c>FROM</c> yet (table-valued functions are excluded: they need one).</summary>
+    private static bool IsWithoutFrom(SyntaxNode? scope) =>
+        scope is { Kind: SyntaxKind.QuerySpecification } && !scope.ChildNodes().Any(n => n.Kind == SyntaxKind.FromClause);
 
     private static bool IsRowSource(DbObject item) =>
         item.Kind is DbObjectKind.Table or DbObjectKind.View or DbObjectKind.TableValuedFunction or DbObjectKind.Synonym;
