@@ -34,8 +34,9 @@ public sealed record LspTextEdit(LspRange Range, string NewText);
 
 /// <summary><c>sqlwc/setConnection</c>: the document's server and database; a null server clears it.</summary>
 /// <summary>
-/// <c>sqlwc/setConnection</c>. For SQL authentication the host passes the login and password of its own connection
-/// (S5: SSMS already holds them); the engine keeps them in memory only and never logs or stores them.
+/// <c>sqlwc/setConnection</c>. For SQL authentication the host passes the login and password of its own connection;
+/// for Entra ID, the account and an access token SSMS renews, re-sent when renewed (S5: SSMS already holds them). The
+/// engine keeps them in memory only and never logs or stores them.
 /// </summary>
 public sealed record SetConnectionParams(
     TextDocumentIdentifier TextDocument,
@@ -45,10 +46,13 @@ public sealed record SetConnectionParams(
     bool Encrypt,
     bool TrustServerCertificate,
     string? UserName = null,
-    string? Password = null)
+    string? Password = null,
+    string? AccessToken = null,
+    DateTimeOffset? AccessTokenExpiry = null)
 {
-    /// <summary>Never prints the password (a record prints every member by default).</summary>
-    public override string ToString() => $"{Server}/{Database} ({Authentication}{(Password is null ? string.Empty : ", password supplied")})";
+    /// <summary>Never prints the password or token (a record prints every member by default).</summary>
+    public override string ToString() =>
+        $"{Server}/{Database} ({Authentication}{(Password is null ? string.Empty : ", password supplied")}{(AccessToken is null ? string.Empty : ", token supplied")})";
 }
 
 public sealed record CatalogueStatusParams(TextDocumentIdentifier TextDocument);

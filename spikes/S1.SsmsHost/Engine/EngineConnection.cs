@@ -62,8 +62,18 @@ public sealed class EngineCompletionItem
 public sealed class EngineQueryConnection : IEquatable<EngineQueryConnection>
 {
     public EngineQueryConnection(
-        string server, string database, string authentication, bool encrypt, bool trustServerCertificate, string? userName = null, string? password = null)
+        string server,
+        string database,
+        string authentication,
+        bool encrypt,
+        bool trustServerCertificate,
+        string? userName = null,
+        string? password = null,
+        string? accessToken = null,
+        DateTimeOffset? accessTokenExpiry = null)
     {
+        AccessToken = accessToken;
+        AccessTokenExpiry = accessTokenExpiry;
         Server = server;
         Database = database;
         Authentication = authentication;
@@ -79,6 +89,16 @@ public sealed class EngineQueryConnection : IEquatable<EngineQueryConnection>
     /// <summary>SQL authentication: the window's password, as SSMS holds it (S5). Sent to the engine over its private
     /// stdio pipe; never logged, never printed by <see cref="ToString"/>.</summary>
     public string? Password { get; }
+
+    /// <summary>Entra ID: the window's access token as SSMS renews it (S5). Same rules as <see cref="Password"/>.</summary>
+    public string? AccessToken { get; }
+
+    /// <summary>Entra ID: when <see cref="AccessToken"/> expires.</summary>
+    public DateTimeOffset? AccessTokenExpiry { get; }
+
+    /// <summary>This connection with a freshly read token.</summary>
+    public EngineQueryConnection WithToken(string accessToken, DateTimeOffset expiry) =>
+        new(Server, Database, Authentication, Encrypt, TrustServerCertificate, UserName, Password, accessToken, expiry);
 
     public string Server { get; }
 
@@ -99,14 +119,15 @@ public sealed class EngineQueryConnection : IEquatable<EngineQueryConnection>
         && Encrypt == other.Encrypt
         && TrustServerCertificate == other.TrustServerCertificate
         && string.Equals(UserName, other.UserName, StringComparison.OrdinalIgnoreCase)
-        && string.Equals(Password, other.Password, StringComparison.Ordinal); // a new password must reach the engine
+        && string.Equals(Password, other.Password, StringComparison.Ordinal) // a new password must reach the engine
+        && string.Equals(AccessToken, other.AccessToken, StringComparison.Ordinal); // and so must a renewed token
 
     public override bool Equals(object? obj) => Equals(obj as EngineQueryConnection);
 
     public override int GetHashCode() => StringComparer.OrdinalIgnoreCase.GetHashCode(Server) ^ StringComparer.OrdinalIgnoreCase.GetHashCode(Database);
 
     /// <summary>For the diagnostics dialog only: names the server and database, never the password.</summary>
-    public override string ToString() => $"{Server}/{Database} ({Authentication}{(UserName is null ? string.Empty : ", login " + UserName)}{(Password is null ? string.Empty : ", password from SSMS")})";
+    public override string ToString() => $"{Server}/{Database} ({Authentication}{(UserName is null ? string.Empty : ", login " + UserName)}{(Password is null ? string.Empty : ", password from SSMS")}{(AccessToken is null ? string.Empty : ", token from SSMS until " + AccessTokenExpiry?.ToLocalTime().ToString("t", System.Globalization.CultureInfo.CurrentCulture))})";
 }
 
 /// <summary>A replacement of <see cref="Length"/> characters at <see cref="Start"/>, in the text that was formatted.</summary>
@@ -618,7 +639,7 @@ public sealed class EngineConnection : IDisposable
             document.Connection = connection;
         }
 
-        _log($"Connection for {uri}: {(connection is null ? "none" : connection.Authentication + (connection.Password is null ? string.Empty : ", password from SSMS"))}."); // the log is shared: no names
+        _log($"Connection for {uri}: {(connection is null ? "none" : connection.Authentication + (connection.Password is null ? string.Empty : ", password from SSMS") + (connection.AccessToken is null ? string.Empty : ", token from SSMS"))}."); // the log is shared: no names
         _ = Task.Run(() => SendConnectionAsync(uri, connection));
     }
 
@@ -633,6 +654,8 @@ public sealed class EngineConnection : IDisposable
             trustServerCertificate = connection?.TrustServerCertificate ?? false,
             userName = connection?.UserName,
             password = connection?.Password,
+            accessToken = connection?.AccessToken,
+            accessTokenExpiry = connection?.AccessTokenExpiry,
         }));
 
     /// <summary>The engine's catalogue state for <paramref name="uri"/>, as one line for diagnostics.</summary>

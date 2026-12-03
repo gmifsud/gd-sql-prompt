@@ -56,7 +56,7 @@ indexes, 1.5 MB on disk.
 
 | Host | How the catalogue is reached |
 |---|---|
-| LSP (`sqlwc-lsp`) | `sqlwc/setConnection` per document (server, database, authentication, encryption); `DocumentConnections` maps documents to cache entries and serves `SchemaCompletionService`; `sqlwc/catalogueStatus` reports the state. Windows and SQL authentication (the window's own login and password, [S5](spikes/S5-credentials.md)); catalogues keyed by server, database and login. Entra ID not yet |
+| LSP (`sqlwc-lsp`) | `sqlwc/setConnection` per document (server, database, authentication, encryption); `DocumentConnections` maps documents to cache entries and serves `SchemaCompletionService`; `sqlwc/catalogueStatus` reports the state. Windows, SQL authentication (the window's own login and password) and Entra ID (the window's renewable token), [S5](spikes/S5-credentials.md); catalogues keyed by server, database and login |
 | SSMS extension | `ConnectionTracker` reads the active query window's connection on activation and when completion starts (F4) and sends changes; the engine client re-sends connections after an engine restart |
 
 ## Known limits

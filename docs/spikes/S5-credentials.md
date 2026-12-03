@@ -1,7 +1,7 @@
 # Spike S5: credentials
 
-- Status: **SQL authentication answered and confirmed end to end in SSMS 22** (2026-12-03); Entra ID awaiting a probe
-  from an Entra-connected window.
+- Status: **SQL authentication answered and confirmed end to end in SSMS 22** (2026-12-03); **Entra ID built** on the
+  window's renewable token (VSIX 0.14.0), awaiting confirmation from an Entra-connected window.
 - Code: `DocumentConnections` (engine), `ConnectionTracker` and `ConnectionProbe` (SSMS extension, VSIX 0.12.0)
 - Informs: schema-aware completion and ANA-002 for SQL- and Entra-authenticated windows; the standalone host's
   credential store (Phase 4, ADR-0004)
@@ -22,7 +22,7 @@
 | In the engine | Converted on arrival to a read-only `SecureString` inside one `SqlCredential` per server and login, and dropped from the settings. The password is never part of a connection string or the connection pool key | Fewest copies of the secret |
 | Never | Logged, persisted, or printed. `SetConnectionParams`, `ConnectionSettings` and `EngineQueryConnection` override `ToString` (records print every member by default). The catalogue store holds catalogues, not credentials | The log is shared, and the store is a plain file |
 | Catalogue scope | `ConnectionKey` gains `Login` (empty for Windows authentication). Cache, store (schema 2) and connection settings are keyed by it | Metadata visibility follows permissions: two logins can see different objects of one database |
-| Entra ID | **Unsupported until the probe answers Q2**; reported as such in `sqlwc/catalogueStatus` | Signing in again from the engine (interactive MSAL) would be a second sign-in |
+| Entra ID | **Reuse the window's renewable token** (`UIConnectionInfo.RenewableToken`); see below | Signing in again from the engine (interactive MSAL) would be a second sign-in |
 | OS secret stores (DPAPI, Keychain, libsecret) | Deferred to the standalone host (Phase 4) | Only a host that owns its connections needs to store credentials |
 
 ## Evidence
@@ -46,19 +46,28 @@
 or `AccessToken` to inspect there. The Entra lead is `UIConnectionInfo.RenewableToken` (`IRenewableToken`, public),
 null for both windows above. It is expected to be set for Entra connections.
 
-## Open: Entra ID
+## Entra ID: built, awaiting an Entra-connected window (VSIX 0.14.0)
 
-In a query window connected with **Entra ID** (any method), run *Tools → SQL Companion: S1 diagnostics*. The *S5* part
-lists each credential-related member with its type and whether it is set, never its value:
-
-- **`S5 credential members of UIConnectionInfo`**: which of `Password`, `InMemoryPassword`, … exist and are `SET`,
-  public or not, and `AuthenticationType` for each Entra method;
-- **`S5 window connection`**: the window connection's string keys and its `Authentication` keyword (the Entra method),
-  and whether `AccessToken` or `Credential` is attached.
-
-| Outcome | Next step |
+| Piece | Implementation |
 |---|---|
-| `RenewableToken` is `SET` (and `AuthenticationType` names the method) | Probe `IRenewableToken`'s members next; pass the token, refreshed through it, to the engine as `SqlConnection.AccessToken` |
-| Entra window: an `AccessToken` is `SET` on the window connection | Pass the token (with its expiry handling) to the engine as `SqlConnection.AccessToken` |
-| Entra window: no token, but the method is `ActiveDirectoryDefault` or `Integrated` | The engine can authenticate silently with the same method |
-| Entra window: interactive MFA only | Investigate SSMS's account service, or accept one interactive sign-in for the engine |
+| Source | `UIConnectionInfo.RenewableToken`, SMO's public `IRenewableToken`: `GetAccessToken()` (renews when needed), `TokenExpiry`, `UserId`. Reached by name through the interface (no compile-time SSMS reference). A window whose `AuthenticationType` is neither 0 nor 1 and has a renewable token is `entra`, whatever the Entra method |
+| Freshness | Read on every window activation and completion start, **off the UI thread** (a renewal can reach the network); the engine is sent only a changed token |
+| Engine | One `EntraToken` holder per server and account, renewed in place; connections authenticate through `SqlConnection.AccessTokenCallback`, one delegate per account (stable connection pool). An expired token fails with "activate the query window so it sends a renewed one". Catalogues are keyed by the account (`UserId`) |
+| Never | Logged, printed or stored: `SetConnectionParams`, `ConnectionSettings`, `EngineQueryConnection` and the token holder override `ToString`; the shared log says "token from SSMS" only |
+
+Evidence so far: engine tests show that the connection uses the token callback, not the Windows identity, and has no
+password; that a renewed token reaches the same delegate; that an expired token gives the instruction; that a missing
+token is `unsupported`; that keys use the account; and that tokens never appear in printed connections or the log.
+Engine-client tests show that a renewed token counts as a change, so it is re-sent, and is never printed. Entra needs
+Azure SQL (or Arc-enabled SQL Server), so the end-to-end check is the developer machine's.
+
+### What an Entra-connected window must show
+
+Run *Tools → SQL Companion: S1 diagnostics* in a window connected with Entra ID (any method):
+
+| Line | Expected | If not |
+|---|---|---|
+| `AuthenticationType` | a value other than 0 or 1 (records which number each Entra method uses) | — |
+| `RenewableToken` in the S5 members | `SET` | No token to reuse: next candidate is the method itself (`ActiveDirectoryDefault` / `Integrated` silently), or one engine sign-in |
+| `S5 RenewableToken` section | `IRenewableToken` found, with `GetAccessToken()`, `TokenExpiry` and `UserId` | The section lists the actual members; adapt the reader |
+| *Schema catalogue* | `ready … (entra, login <account>, token from SSMS until <time>)` | The error text says whether the token was missing, expired or refused |

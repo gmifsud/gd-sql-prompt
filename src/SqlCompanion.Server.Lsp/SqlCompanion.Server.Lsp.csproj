@@ -16,4 +16,7 @@
     <ProjectReference Include="..\SqlCompanion.Metadata.Sqlite\SqlCompanion.Metadata.Sqlite.csproj" />
     <ProjectReference Include="..\SqlCompanion.Metadata.SqlServer\SqlCompanion.Metadata.SqlServer.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="SqlCompanion.Server.Lsp.Tests" />
+  </ItemGroup>
 </Project>

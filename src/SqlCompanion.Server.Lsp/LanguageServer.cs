@@ -125,6 +125,8 @@ public sealed class LanguageServer : IDisposable
                 {
                     UserName = parameters.UserName,
                     Password = parameters.Password,
+                    AccessToken = parameters.AccessToken,
+                    AccessTokenExpiry = parameters.AccessTokenExpiry,
                 });
 
         // Another database (or none) changes what resolves; a catalogue already cached raises no Updated event.

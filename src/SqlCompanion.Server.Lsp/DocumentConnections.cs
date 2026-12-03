@@ -9,7 +9,7 @@ namespace SqlCompanion.Server.Lsp;
 /// <summary>A document's connection as the host reports it (SSMS: per query window, S1 step 6).</summary>
 /// <param name="Server">Server name as the host shows it (e.g. <c>.\SQL2025</c>).</param>
 /// <param name="Database">The document's current database.</param>
-/// <param name="Authentication"><c>windows</c> or <c>sql</c>; Entra ID is not supported yet (spike S5).</param>
+/// <param name="Authentication"><c>windows</c>, <c>sql</c> or <c>entra</c> (the host's renewable Entra ID token).</param>
 /// <param name="Encrypt">Encrypt the connection (mandatory) rather than optionally.</param>
 /// <param name="TrustServerCertificate">Accept the server's certificate without validation, as the host does.</param>
 public sealed record ConnectionSettings(string Server, string Database, string Authentication, bool Encrypt, bool TrustServerCertificate)
@@ -21,8 +21,59 @@ public sealed record ConnectionSettings(string Server, string Database, string A
     /// <see cref="System.Security.SecureString"/> on arrival and dropped from these settings.</summary>
     public string? Password { get; init; }
 
-    /// <summary>Never prints the password (a record prints every member by default).</summary>
+    /// <summary>Entra ID: the access token of the host's own connection (SSMS renews it). Moved into the login's token
+    /// holder on arrival and dropped from these settings.</summary>
+    public string? AccessToken { get; init; }
+
+    /// <summary>Entra ID: when <see cref="AccessToken"/> expires.</summary>
+    public DateTimeOffset? AccessTokenExpiry { get; init; }
+
+    /// <summary>Never prints the password or token (a record prints every member by default).</summary>
     public override string ToString() => $"{Server}/{Database} ({Authentication}{(UserName is null ? string.Empty : ", login " + UserName)})";
+}
+
+/// <summary>
+/// An Entra ID access token for one server and login, replaced each time the host pushes a renewed one. Connections
+/// read it through one <see cref="SqlConnection.AccessTokenCallback"/> per login, so pooled connections get the latest.
+/// </summary>
+internal sealed class EntraToken
+{
+    private readonly Lock _gate = new();
+    private string _token;
+    private DateTimeOffset _expiry;
+
+    public EntraToken(string token, DateTimeOffset expiry)
+    {
+        (_token, _expiry) = (token, expiry);
+        Callback = (_, _) => Task.FromResult(Current());
+    }
+
+    /// <summary>One delegate per login: SqlClient pools connections by it.</summary>
+    public Func<SqlAuthenticationParameters, CancellationToken, Task<SqlAuthenticationToken>> Callback { get; }
+
+    public void Renew(string token, DateTimeOffset expiry)
+    {
+        lock (_gate)
+        {
+            (_token, _expiry) = (token, expiry);
+        }
+    }
+
+    public SqlAuthenticationToken Current()
+    {
+        string token;
+        DateTimeOffset expiry;
+        lock (_gate)
+        {
+            (token, expiry) = (_token, _expiry);
+        }
+
+        return expiry <= DateTimeOffset.UtcNow
+            ? throw new InvalidOperationException("The Entra ID token from the host has expired: activate the query window so it sends a renewed one.")
+            : new SqlAuthenticationToken(token, expiry);
+    }
+
+    public override string ToString() => "Entra ID token (never printed)";
 }
 
 /// <summary>
@@ -37,7 +88,7 @@ public sealed class DocumentConnections : ICatalogueSource, IDisposable
 {
     private readonly ConcurrentDictionary<string, (ConnectionSettings Settings, ConnectionKey? Key, string? Unsupported)> _documents = new(StringComparer.Ordinal);
     // Per server and login (database empty): how to open connections for that login.
-    private readonly ConcurrentDictionary<ConnectionKey, (ConnectionSettings Settings, SqlCredential? Credential)> _logins = new();
+    private readonly ConcurrentDictionary<ConnectionKey, LoginContext> _logins = new();
     private readonly Action<string> _log;
 
     /// <param name="provider">Null for SQL Server via <see cref="OpenAsync"/>; tests pass a fake.</param>
@@ -61,30 +112,34 @@ public sealed class DocumentConnections : ICatalogueSource, IDisposable
             return;
         }
 
-        var windows = string.Equals(settings.Authentication, "windows", StringComparison.OrdinalIgnoreCase);
-        var sql = string.Equals(settings.Authentication, "sql", StringComparison.OrdinalIgnoreCase);
-        var unsupported = (windows, sql) switch
+        var kind = settings.Authentication.ToLowerInvariant();
+        var unsupported = kind switch
         {
-            (true, _) => null,
-            (_, true) when string.IsNullOrEmpty(settings.UserName) || settings.Password is null =>
+            "windows" => null,
+            "sql" when string.IsNullOrEmpty(settings.UserName) || settings.Password is null =>
                 "SQL authentication: the host did not supply the login and password of its connection (spike S5)",
-            (_, true) => null,
+            "sql" => null,
+            "entra" when string.IsNullOrEmpty(settings.UserName) || settings.AccessToken is null || settings.AccessTokenExpiry is null =>
+                "Entra ID: the host did not supply an access token for its connection (spike S5)",
+            "entra" => null,
             _ => $"{settings.Authentication} authentication is not supported yet (spike S5)",
         };
+        var kept = settings with { Password = null, AccessToken = null };
         if (unsupported is not null)
         {
-            _documents[uri] = (settings with { Password = null }, null, unsupported);
-            _log($"Catalogue: {uri} uses {settings.Authentication} authentication without usable credentials; schema completion unavailable.");
+            _documents[uri] = (kept, null, unsupported);
+            _log($"Catalogue: {uri} uses {kind} authentication without usable credentials; schema completion unavailable.");
             return;
         }
 
-        var login = sql ? settings.UserName! : string.Empty;
-        var key = new ConnectionKey(settings.Server, settings.Database, login);
-        var credential = sql ? Credential(settings.UserName!, settings.Password!) : null;
-        var kept = settings with { Password = null };
-        _logins[key with { Database = string.Empty }] = (kept, credential);
+        var key = new ConnectionKey(settings.Server, settings.Database, kind == "windows" ? string.Empty : settings.UserName!);
+        var loginKey = key with { Database = string.Empty };
+        _logins.AddOrUpdate(
+            loginKey,
+            _ => Context(kept, settings, existing: null),
+            (_, existing) => Context(kept, settings, existing));
         _documents[uri] = (kept, key, null);
-        _log($"Catalogue: {uri} → a {(sql ? "SQL" : "Windows")}-authenticated connection."); // never names or secrets: hosts share this log
+        _log($"Catalogue: {uri} → a {kind} connection."); // never names or secrets: hosts share this log
         Nudge(key);
     }
 
@@ -144,6 +199,23 @@ public sealed class DocumentConnections : ICatalogueSource, IDisposable
             TaskContinuationOptions.OnlyOnFaulted,
             TaskScheduler.Default);
 
+    /// <summary>How to authenticate one login. An Entra token holder is kept and renewed, so its callback stays stable.</summary>
+    private static LoginContext Context(ConnectionSettings kept, ConnectionSettings received, LoginContext? existing)
+    {
+        switch (received.Authentication.ToLowerInvariant())
+        {
+            case "sql":
+                return new LoginContext(kept, Credential(received.UserName!, received.Password!), null);
+            case "entra" when existing?.Token is { } token:
+                token.Renew(received.AccessToken!, received.AccessTokenExpiry!.Value);
+                return existing with { Settings = kept };
+            case "entra":
+                return new LoginContext(kept, null, new EntraToken(received.AccessToken!, received.AccessTokenExpiry!.Value));
+            default:
+                return new LoginContext(kept, null, null);
+        }
+    }
+
     /// <summary>A read-only secure copy; one per login, so connection pooling sees one credential.</summary>
     private static SqlCredential Credential(string userName, string password)
     {
@@ -160,23 +232,7 @@ public sealed class DocumentConnections : ICatalogueSource, IDisposable
     /// <summary>Opens a connection for the key's login with the server's reported encryption settings.</summary>
     private async Task<DbConnection> OpenAsync(ConnectionKey key, CancellationToken cancellationToken)
     {
-        if (!_logins.TryGetValue(key with { Database = string.Empty }, out var login))
-        {
-            throw new InvalidOperationException("No connection settings for this server and login.");
-        }
-
-        var settings = login.Settings;
-        var builder = new SqlConnectionStringBuilder
-        {
-            DataSource = key.Server,
-            InitialCatalog = key.Database,
-            IntegratedSecurity = login.Credential is null,
-            Encrypt = settings.Encrypt ? SqlConnectionEncryptOption.Mandatory : SqlConnectionEncryptOption.Optional,
-            TrustServerCertificate = settings.TrustServerCertificate,
-            ConnectTimeout = 15,
-            ApplicationName = "SQL Companion",
-        };
-        var connection = login.Credential is null ? new SqlConnection(builder.ConnectionString) : new SqlConnection(builder.ConnectionString, login.Credential);
+        var connection = CreateConnection(key);
         try
         {
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -187,5 +243,38 @@ public sealed class DocumentConnections : ICatalogueSource, IDisposable
             await connection.DisposeAsync().ConfigureAwait(false);
             throw;
         }
+    }
+
+    /// <summary>An unopened connection for the key's login: Windows identity, SQL credential, or Entra token callback.</summary>
+    internal SqlConnection CreateConnection(ConnectionKey key)
+    {
+        if (!_logins.TryGetValue(key with { Database = string.Empty }, out var login))
+        {
+            throw new InvalidOperationException("No connection settings for this server and login.");
+        }
+
+        var settings = login.Settings;
+        var builder = new SqlConnectionStringBuilder
+        {
+            DataSource = key.Server,
+            InitialCatalog = key.Database,
+            IntegratedSecurity = login.Credential is null && login.Token is null,
+            Encrypt = settings.Encrypt ? SqlConnectionEncryptOption.Mandatory : SqlConnectionEncryptOption.Optional,
+            TrustServerCertificate = settings.TrustServerCertificate,
+            ConnectTimeout = 15,
+            ApplicationName = "SQL Companion",
+        };
+        return (login.Credential, login.Token) switch
+        {
+            ({ } credential, _) => new SqlConnection(builder.ConnectionString, credential),
+            (_, { } token) => new SqlConnection(builder.ConnectionString) { AccessTokenCallback = token.Callback },
+            _ => new SqlConnection(builder.ConnectionString),
+        };
+    }
+
+    /// <summary>How one server and login authenticates; never printed with its secrets.</summary>
+    private sealed record LoginContext(ConnectionSettings Settings, SqlCredential? Credential, EntraToken? Token)
+    {
+        public override string ToString() => $"{Settings} ({(Credential is null ? Token is null ? "Windows identity" : "Entra token" : "SQL credential")})";
     }
 }

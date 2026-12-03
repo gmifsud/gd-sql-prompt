@@ -70,6 +70,19 @@ public sealed class EngineConnectionTests : IDisposable
     }
 
     [Fact]
+    public void EntraConnections_NeverPrintTheToken_AndARenewedTokenIsAChange()
+    {
+        var connection = new EngineQueryConnection("srv", "db", "entra", true, false, "alice@contoso.com");
+        var first = connection.WithToken("eyJ.token-one", DateTimeOffset.UtcNow.AddHours(1));
+        var renewed = connection.WithToken("eyJ.token-two", DateTimeOffset.UtcNow.AddHours(2));
+
+        Assert.DoesNotContain("eyJ", first.ToString(), StringComparison.Ordinal);
+        Assert.Contains("token from SSMS", first.ToString(), StringComparison.Ordinal);
+        Assert.NotEqual(first, renewed);
+        Assert.NotEqual(connection, first);
+    }
+
+    [Fact]
     public void Handshake_CapturesTheEnginesBuild_IncludingItsCommit()
     {
         Assert.Null(_engine.ServerVersion);

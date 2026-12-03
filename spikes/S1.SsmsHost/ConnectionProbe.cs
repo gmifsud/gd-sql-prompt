@@ -98,6 +98,46 @@ internal static class ConnectionProbe
         }
 
         DescribeCredentialMembers(info, lines);
+        if (Read(info, "RenewableToken") is { } renewable)
+        {
+            DescribeRenewableToken(renewable, lines, redact);
+        }
+    }
+
+    /// <summary>
+    /// S5 Entra ID: the renewable token's type, interfaces and members, and the values of the non-secret ones (expiry,
+    /// resource; tenant and account in the dialog only). Never calls <c>GetAccessToken</c> and never shows a token.
+    /// </summary>
+    private static void DescribeRenewableToken(object renewable, List<string> lines, bool redact)
+    {
+        var type = renewable.GetType();
+        lines.Add($"  S5 RenewableToken: {type.FullName} (public type {type.IsVisible}); interfaces: {string.Join(", ", type.GetInterfaces().Select(i => i.FullName))}");
+        var contract = type.GetInterfaces().FirstOrDefault(i => i.Name == "IRenewableToken");
+        if (contract is null)
+        {
+            lines.Add("    IRenewableToken interface: NOT FOUND (the engine cannot use this token)");
+            return;
+        }
+
+        lines.Add($"    methods: {string.Join(", ", contract.GetMethods().Where(m => !m.IsSpecialName).Select(m => $"{m.ReturnType.Name} {m.Name}({string.Join(", ", m.GetParameters().Select(p => p.ParameterType.Name))})"))}");
+        foreach (var property in contract.GetProperties())
+        {
+            object? value;
+            try
+            {
+                value = property.GetValue(renewable);
+            }
+            catch (TargetInvocationException exception)
+            {
+                lines.Add($"    {property.Name} ({property.PropertyType.Name}): threw {exception.InnerException?.GetType().Name}");
+                continue;
+            }
+
+            var secret = property.Name.IndexOf("Token", StringComparison.OrdinalIgnoreCase) >= 0 && property.PropertyType == typeof(string);
+            var identifying = property.Name.IndexOf("User", StringComparison.OrdinalIgnoreCase) >= 0 || property.Name.IndexOf("Tenant", StringComparison.OrdinalIgnoreCase) >= 0;
+            var shown = value is null ? "null" : secret ? "SET" : identifying ? Show(value, redact) : value.ToString();
+            lines.Add($"    {property.Name} ({property.PropertyType.Name}): {shown}");
+        }
     }
 
     private static readonly string[] CredentialWords =
