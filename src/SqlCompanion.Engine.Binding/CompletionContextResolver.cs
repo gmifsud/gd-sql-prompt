@@ -347,6 +347,15 @@ public static class CompletionContextResolver
             .DescendantNodes(n => !IsNestedScopeBoundary(n.Kind) && !IsTableSource(n.Kind) && n.Kind != SyntaxKind.DmlTarget)
             .Where(n => IsTableSource(n.Kind) && !IsInsideDmlTarget(scope, n));
 
+    /// <summary>
+    /// True when the scope has a table source the resolver cannot bind (an unaliased function such as
+    /// <c>FROM sys.dm_os_file_exists(…)</c>, a PIVOT), or a <c>FROM</c> with no table source at all (still being typed,
+    /// or syntax the parser recovered from, such as <c>FROM ::fn_trace_gettable(…)</c>): columns visible but unknown.
+    /// </summary>
+    internal static bool HasUnboundSources(SyntaxNode scope) =>
+        FromSourceNodes(scope).Any(n => Bind(n) is null)
+        || scope.ChildNodes().Any(c => c.Kind == SyntaxKind.FromClause && !c.DescendantNodes().Any(n => IsTableSource(n.Kind)));
+
     internal static ImmutableArray<SourceBinding> ScopeSources(SyntaxNode scope)
     {
         var targets = TargetSources(scope);

@@ -6,6 +6,7 @@ Prototype for the [S1 protocol](../../docs/spikes/S1-ssms-host.md). **Not for pr
 |---|---|---|
 | 1 | 0.1.0 | Loads into SSMS 22 (SSMS 21 dropped by ADR-0005), logs host facts and editor content types, adds **Tools → SQL Companion: S1 diagnostics** |
 | 2 | 0.2.0 | Runs the engine (`sqlwc-lsp`, .NET 10) **out of process** and shows its diagnostics as squiggles in query windows; restarts it if it dies |
+| 13 | 0.13.0 | **Unqualified column warnings** (`SQLC0203`): a bare column name no table in scope has, when every table's columns are known exactly |
 | 12b | 0.12.1 | `SELECT ▌` written before its `FROM` offers tables and views; `Customer.` then lists that table's columns |
 | 12 | 0.12.0 | **SQL authentication** (S5): schema completion and warnings for SQL-login windows, using the window's own login and password (never logged or stored); catalogues per login. *S1 diagnostics* adds an **S5** part: which credential members SSMS exposes (set or not, never values) and how the window's connection authenticated, for Entra ID |
 | 11b | 0.11.1 | No resolution warning on a name still being typed (`FROM dbo.`) |

@@ -14,6 +14,9 @@ public static class ResolutionDiagnosticIds
 
     /// <summary><c>alias.column</c> where the source behind the alias is known exactly and has no such column.</summary>
     public const string UnresolvedColumn = "SQLC0202";
+
+    /// <summary>An unqualified column name that no source in scope has, when every source's columns are known exactly.</summary>
+    public const string UnresolvedUnqualifiedColumn = "SQLC0203";
 }
 
 /// <summary>
@@ -45,6 +48,41 @@ public sealed class ResolutionDiagnosticService(ICatalogueSource catalogues) : I
 
     private static readonly FrozenSet<string> SystemSchemas = FrozenSet.Create(StringComparer.OrdinalIgnoreCase, "sys", "information_schema");
 
+    /// <summary>Clauses whose bare names are column references.</summary>
+    private static readonly FrozenSet<SyntaxKind> ColumnClauses = FrozenSet.Create(
+        SyntaxKind.SelectClause, SyntaxKind.WhereClause, SyntaxKind.OnClause, SyntaxKind.GroupByClause, SyntaxKind.HavingClause,
+        SyntaxKind.OrderByClause, SyntaxKind.SetClause);
+
+    /// <summary>Contexts whose names are not (only) columns: table sources and their hints, VALUES, OUTPUT, INTO, TOP, …</summary>
+    private static readonly FrozenSet<SyntaxKind> NonColumnContexts = FrozenSet.Create(
+        SyntaxKind.NamedTableSource, SyntaxKind.DerivedTableSource, SyntaxKind.FunctionTableSource, SyntaxKind.VariableTableSource,
+        SyntaxKind.ParenthesizedTableSource, SyntaxKind.DmlTarget, SyntaxKind.ValuesClause, SyntaxKind.OutputClause,
+        SyntaxKind.InsertColumnList, SyntaxKind.IntoClause, SyntaxKind.TopClause, SyntaxKind.OffsetClause, SyntaxKind.ForClause,
+        SyntaxKind.OptionClause, SyntaxKind.MergeUsingClause, SyntaxKind.MergeWhenClause, SyntaxKind.CommonTableExpression,
+        SyntaxKind.WithClause);
+
+    /// <summary>Syntax words the lexer reads as names (window frames, AT TIME ZONE, NEXT VALUE FOR, TRIM, GROUPING SETS, …).</summary>
+    private static readonly FrozenSet<string> SyntaxWords = FrozenSet.Create(
+        StringComparer.OrdinalIgnoreCase,
+        "ROWS", "ROW", "RANGE", "UNBOUNDED", "PRECEDING", "FOLLOWING", "PARTITION", "WINDOW", "AT", "TIME", "ZONE", "NEXT", "VALUE",
+        "WITHIN", "IGNORE", "RESPECT", "NULLS", "FIRST", "LAST", "ONLY", "MAX", "LEADING", "TRAILING", "BOTH", "GROUPING", "SETS",
+        "CUBE", "ROLLUP", "TARGET", "SOURCE", "MATCHED", "JSON", "OBJECT", "ARRAY", "SCALAR", "TIES");
+
+    /// <summary>A name after these keywords is not a column: an alias or type (AS), a collation, a sequence (FOR), a cursor (OF), a window (OVER).</summary>
+    private static readonly FrozenSet<string> NameIntroducers = FrozenSet.Create(StringComparer.OrdinalIgnoreCase, "AS", "COLLATE", "FOR", "OF", "OVER");
+
+    /// <summary>Keywords that end an operand, so a following name is an alias (<c>CASE … END Total</c>).</summary>
+    private static readonly FrozenSet<string> OperandEndingKeywords = FrozenSet.Create(
+        StringComparer.OrdinalIgnoreCase, "END", "NULL", "CURRENT_TIMESTAMP", "CURRENT_USER", "SESSION_USER", "SYSTEM_USER", "USER");
+
+    /// <summary>Functions whose first argument is a date part or a type, not a column.</summary>
+    private static readonly FrozenSet<string> FirstArgumentIsNotAColumn = FrozenSet.Create(
+        StringComparer.OrdinalIgnoreCase,
+        "DATEADD", "DATEDIFF", "DATEDIFF_BIG", "DATEPART", "DATENAME", "DATETRUNC", "DATE_BUCKET", "CONVERT", "TRY_CONVERT", "IDENTITY");
+
+    /// <summary>Functions whose arguments are not column references (graph patterns).</summary>
+    private static readonly FrozenSet<string> NoColumnArguments = FrozenSet.Create(StringComparer.OrdinalIgnoreCase, "MATCH");
+
     public ValueTask<ImmutableArray<Diagnostic>> GetDiagnosticsAsync(DocumentSnapshot document, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -66,6 +104,7 @@ public sealed class ResolutionDiagnosticService(ICatalogueSource catalogues) : I
         private readonly ScopeBinder _binder = new(tree, catalogue, exact: true);
         private readonly List<SyntaxNode> _path = [];
         private readonly Dictionary<SyntaxNode, List<SourceBinding>> _visible = new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<SyntaxNode, HashSet<SyntaxToken>> _aliases = new(ReferenceEqualityComparer.Instance);
 
         public ImmutableArray<Diagnostic>.Builder Found { get; } = ImmutableArray.CreateBuilder<Diagnostic>();
 
@@ -81,6 +120,7 @@ public sealed class ResolutionDiagnosticService(ICatalogueSource catalogues) : I
             if (node.Kind is SyntaxKind.Expression or SyntaxKind.ParenthesizedExpression)
             {
                 CheckQualifiedColumns(node);
+                CheckUnqualifiedColumns(node);
             }
 
             foreach (var child in node.ChildNodes())
@@ -220,6 +260,254 @@ public sealed class ResolutionDiagnosticService(ICatalogueSource catalogues) : I
                     column.Span,
                     $"Invalid column name '{columnName}': '{ScopeBinder.Display(qualifier.Text)}' has no such column."));
             }
+        }
+
+        // ───────────────────────────── unqualified columns ─────────────────────────────
+
+        /// <summary>
+        /// A bare name in a column clause is reported when every source visible there has an exactly known column set
+        /// and none has it. The parser does not mark column references, so a name is a candidate only when nothing
+        /// says otherwise: see <see cref="IsColumnCandidate"/>.
+        /// </summary>
+        private void CheckUnqualifiedColumns(SyntaxNode node)
+        {
+            if (ColumnClause() is not { } clause || IsInsideApply())
+            {
+                return; // not a column context, or an APPLY body that may see sources the binder does not give it
+            }
+
+            var children = node.Children;
+            for (var i = 0; i < children.Length; i++)
+            {
+                if (children[i] is SyntaxToken token && IsName(token) && IsColumnCandidate(node, i, clause))
+                {
+                    CheckUnqualified(token, clause);
+                }
+            }
+        }
+
+        private void CheckUnqualified(SyntaxToken token, SyntaxNode clause)
+        {
+            var name = ScopeBinder.Display(token.Text);
+            var visible = VisibleSources();
+            if (visible.Count == 0 || !AllVisibleSourcesBound())
+            {
+                return; // SELECT without FROM, no scope, or a source (unaliased function, PIVOT) whose columns are unknown
+            }
+
+            var columnSets = visible.Select(_binder.ColumnsOf).ToList();
+            if (columnSets.Any(c => c is null))
+            {
+                return; // a source of unknown shape could have it
+            }
+
+            if (columnSets.Any(c => c!.Any(column => string.Equals(column.Name, name, StringComparison.OrdinalIgnoreCase))))
+            {
+                return;
+            }
+
+            if (clause.Kind == SyntaxKind.OrderByClause && SelectListNames(clause).Contains(name))
+            {
+                return; // ORDER BY may name a select-list alias
+            }
+
+            Found.Add(new Diagnostic(
+                ResolutionDiagnosticIds.UnresolvedUnqualifiedColumn,
+                DiagnosticSeverity.Warning,
+                token.Span,
+                $"Invalid column name '{name}': no table in scope has it."));
+        }
+
+        /// <summary>Whether every scope contributing visible sources (innermost, then correlated outer blocks) binds all its sources.</summary>
+        private bool AllVisibleSourcesBound()
+        {
+            var index = _path.FindLastIndex(n => CompletionContextResolver.IsScope(n.Kind));
+            for (var i = index; i >= 0; i--)
+            {
+                var node = _path[i];
+                if (i < index && node.Kind is SyntaxKind.CommonTableExpression or SyntaxKind.DerivedTableSource)
+                {
+                    break; // not correlated: the same boundary VisibleSources stops at
+                }
+
+                if (CompletionContextResolver.IsScope(node.Kind) && CompletionContextResolver.HasUnboundSources(node))
+                {
+                    return false;
+                }
+            }
+
+            return index >= 0;
+        }
+
+        /// <summary>The nearest enclosing column clause, or null if a non-column context is nearer.</summary>
+        private SyntaxNode? ColumnClause()
+        {
+            for (var i = _path.Count - 1; i >= 0; i--)
+            {
+                var kind = _path[i].Kind;
+                if (ColumnClauses.Contains(kind))
+                {
+                    return _path[i];
+                }
+
+                if (NonColumnContexts.Contains(kind))
+                {
+                    return null;
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>Inside <c>CROSS/OUTER APPLY (subquery)</c>: correlated with the sources before it, which the binder does not give it.</summary>
+        private bool IsInsideApply()
+        {
+            for (var i = 1; i < _path.Count; i++)
+            {
+                if (_path[i].Kind == SyntaxKind.DerivedTableSource && _path[i - 1].Kind == SyntaxKind.JoinClause
+                    && _path[i - 1].ChildTokens().Any(t => t.Text.Equals("APPLY", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Whether the name at <paramref name="index"/> may be a column reference. Not when it is qualified or qualifies
+        /// (another rule), a function or method name, an alias (<c>AS x</c>, <c>x = …</c>, a trailing select-list
+        /// alias), a type (after <c>AS</c> in parentheses, <c>CONVERT</c>'s first argument), a date part, a collation, a
+        /// sequence, a cursor or window name, an ODBC escape, a graph pattern, or a syntax word the lexer reads as a
+        /// name (<c>ROWS</c>, <c>PRECEDING</c>, <c>PARTITION</c>, …).
+        /// </summary>
+        private bool IsColumnCandidate(SyntaxNode node, int index, SyntaxNode clause)
+        {
+            var children = node.Children;
+            var token = (SyntaxToken)children[index];
+            var previous = index > 0 ? children[index - 1] : null;
+            var next = index + 1 < children.Length ? children[index + 1] : null;
+            if (ScopeBinder.Display(token.Text).StartsWith('$')
+                || (token.Kind == SyntaxKind.IdentifierToken && SyntaxWords.Contains(token.Text))
+                || previous is SyntaxToken { Kind: SyntaxKind.DotToken or SyntaxKind.ColonColonToken or SyntaxKind.OpenBraceToken }
+                || next is SyntaxToken { Kind: SyntaxKind.DotToken or SyntaxKind.OpenParenToken or SyntaxKind.ColonColonToken }
+                || next is SyntaxNode { Kind: SyntaxKind.ParenthesizedExpression }
+                || previous is SyntaxToken { Kind: SyntaxKind.KeywordToken } keyword && NameIntroducers.Contains(keyword.Text)
+                || previous is SyntaxToken { Kind: SyntaxKind.IdentifierToken } word && word.Text.Equals("WINDOW", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (node.Kind == SyntaxKind.ParenthesizedExpression)
+            {
+                if (children.Take(index).Any(c => c is SyntaxToken { Kind: SyntaxKind.KeywordToken } k && k.Text.Equals("AS", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return false; // CAST(x AS type), PARSE(x AS type USING …)
+                }
+
+                var function = FunctionName(node);
+                if (function is not null && (NoColumnArguments.Contains(function) || (index == 1 && FirstArgumentIsNotAColumn.Contains(function))))
+                {
+                    return false;
+                }
+
+                if (function is null && Preceding(node) is SyntaxToken { Kind: SyntaxKind.KeywordToken } over
+                    && over.Text.Equals("OVER", StringComparison.OrdinalIgnoreCase) && children.Length == 3)
+                {
+                    return false; // OVER (w): a named window
+                }
+            }
+
+            return !(clause.Kind == SyntaxKind.SelectClause && node.Kind == SyntaxKind.Expression && ReferenceEquals(node, SelectListExpression(clause))
+                && SelectListAliases(node).Contains(token));
+        }
+
+        /// <summary>The name before a parenthesised argument list (<c>DATEADD(…)</c>), upper-cased; null if none.</summary>
+        private string? FunctionName(SyntaxNode parenthesized) =>
+            Preceding(parenthesized) is SyntaxToken { Kind: SyntaxKind.IdentifierToken or SyntaxKind.KeywordToken } name
+                ? name.Text.ToUpperInvariant()
+                : null;
+
+        private SyntaxElement? Preceding(SyntaxNode node)
+        {
+            if (_path.Count < 2)
+            {
+                return null;
+            }
+
+            var siblings = _path[^2].Children;
+            var at = siblings.IndexOf(node);
+            return at > 0 ? siblings[at - 1] : null;
+        }
+
+        private static SyntaxNode? SelectListExpression(SyntaxNode selectClause) =>
+            selectClause.ChildNodes().FirstOrDefault(n => n.Kind == SyntaxKind.Expression);
+
+        /// <summary>Alias tokens of a select list: <c>x AS a</c>, <c>x a</c>, <c>a = x</c>.</summary>
+        private HashSet<SyntaxToken> SelectListAliases(SyntaxNode list)
+        {
+            if (_aliases.TryGetValue(list, out var known))
+            {
+                return known;
+            }
+
+            var aliases = new HashSet<SyntaxToken>(ReferenceEqualityComparer.Instance);
+            var item = new List<SyntaxElement>();
+            foreach (var element in list.Children.Append(null))
+            {
+                if (element is not null && element is not SyntaxToken { Kind: SyntaxKind.CommaToken })
+                {
+                    item.Add(element);
+                    continue;
+                }
+
+                if (item.Count >= 3 && item[0] is SyntaxToken first && IsName(first) && item[1] is SyntaxToken { Kind: SyntaxKind.EqualsToken })
+                {
+                    aliases.Add(first);
+                }
+
+                if (item.Count >= 2 && item[^1] is SyntaxToken last && IsName(last) && EndsAnOperand(item[^2]))
+                {
+                    aliases.Add(last);
+                }
+
+                item.Clear();
+            }
+
+            _aliases[list] = aliases;
+            return aliases;
+        }
+
+        /// <summary>After this, a name is an alias: <c>AS</c>, or the end of an operand (<c>x a</c>, <c>f(…) a</c>, <c>END a</c>).</summary>
+        private static bool EndsAnOperand(SyntaxElement element) => element switch
+        {
+            SyntaxNode => true,
+            SyntaxToken { Kind: SyntaxKind.KeywordToken } keyword => OperandEndingKeywords.Contains(keyword.Text),
+            SyntaxToken token => token.Kind is SyntaxKind.IdentifierToken or SyntaxKind.QuotedIdentifierToken or SyntaxKind.NumericLiteralToken
+                or SyntaxKind.StringLiteralToken or SyntaxKind.VariableToken or SyntaxKind.BinaryLiteralToken,
+            _ => false,
+        };
+
+        /// <summary>Every name in the select lists of the query an ORDER BY belongs to: its aliases are valid there.</summary>
+        private HashSet<string> SelectListNames(SyntaxNode orderBy)
+        {
+            var owner = orderBy;
+            for (var parent = Parent(orderBy); parent is not null; parent = Parent(parent))
+            {
+                owner = parent;
+                if (parent.Kind is SyntaxKind.QuerySpecification or SyntaxKind.QueryExpression)
+                {
+                    break;
+                }
+            }
+
+            return [.. owner.DescendantNodes(n => n.Kind is not SyntaxKind.Subquery)
+                .Where(n => n.Kind == SyntaxKind.SelectClause)
+                .SelectMany(n => n.DescendantTokens())
+                .Where(IsName)
+                .Select(t => ScopeBinder.Display(t.Text))];
+
+            SyntaxNode? Parent(SyntaxNode child) => child.Parent(tree);
         }
 
         /// <summary>Sources visible in the innermost scope on the path (memoised per scope), outer blocks included.</summary>

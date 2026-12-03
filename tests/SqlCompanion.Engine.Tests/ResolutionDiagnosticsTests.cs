@@ -13,6 +13,7 @@ public sealed class ResolutionDiagnosticsTests
 {
     private const string Object = ResolutionDiagnosticIds.UnresolvedObject;
     private const string Column = ResolutionDiagnosticIds.UnresolvedColumn;
+    private const string Bare = ResolutionDiagnosticIds.UnresolvedUnqualifiedColumn;
 
     private static readonly CatalogueSnapshot Catalogue = Snapshot(CatalogueCompleteness.Complete);
 
@@ -152,9 +153,72 @@ public sealed class ResolutionDiagnosticsTests
     }
 
     [Fact]
-    public void UnqualifiedNames_AreNotChecked_YetAndDatePartsOrTypesNeverFlag()
+    public void UnqualifiedNames_AreTheirOwnRule_AndDatePartsOrTypesNeverFlag()
     {
         AssertDiagnostics("SELECT Nmae, DATEADD(day, 1, Id), CAST(Id AS varchar(10)) FROM dbo.Customer;", Column);
+        AssertDiagnostics("SELECT ‹Nmae›, DATEADD(day, 1, Id), CAST(Id AS varchar(10)) FROM dbo.Customer;", Bare);
+    }
+
+    // ───────────────────────────── unqualified columns (SQLC0203) ─────────────────────────────
+
+    [Theory]
+    [InlineData("SELECT ‹Nmae› FROM dbo.Customer;")]
+    [InlineData("SELECT Id FROM dbo.Customer WHERE ‹Nmae› = 'x' AND Id > 1;")]
+    [InlineData("SELECT * FROM dbo.Customer AS c JOIN sales.[Order] AS o ON ‹CustId› = c.Id;")]
+    [InlineData("SELECT Name, COUNT(*) FROM dbo.Customer GROUP BY ‹Nmae› HAVING COUNT(*) > ‹Idd›;")]
+    [InlineData("SELECT Id FROM dbo.Customer ORDER BY ‹Nmae› DESC;")]
+    [InlineData("UPDATE dbo.Customer SET ‹Nmae› = 'x' WHERE Id = 1;")]
+    [InlineData("SELECT * FROM dbo.Customer AS c WHERE EXISTS (SELECT 1 FROM sales.[Order] AS o WHERE ‹Idd› = CustomerId);")]
+    [InlineData("SELECT DATEADD(day, 1, ‹Created›), CAST(‹Ammount› AS int) FROM dbo.Customer;")]
+    [InlineData("SELECT ‹[Total]› FROM dbo.Customer;")]
+    [InlineData("DECLARE @t TABLE (Id int);\nSELECT ‹Name› FROM @t;")]
+    [InlineData("WITH x AS (SELECT Id FROM dbo.Customer) SELECT ‹Name› FROM x;")]
+    public void UnknownUnqualifiedColumns_AreReported(string marked) => AssertDiagnostics(marked, Bare);
+
+    [Theory]
+    [InlineData("SELECT Id, name, [Name], Doc FROM dbo.Customer;")]
+    [InlineData("SELECT Name AS Label, Id Code, Total = Id, CASE WHEN Id = 1 THEN 1 END Flag, NULL Nothing FROM dbo.Customer ORDER BY Label, Code;")]
+    [InlineData("SELECT DATEADD(day, 1, GETDATE()), DATEDIFF(month, 0, 0), DATE_BUCKET(week, 1, GETDATE()), DATETRUNC(year, GETDATE()) FROM dbo.Customer;")]
+    [InlineData("SELECT CAST(Id AS varchar(max)), TRY_CAST(Name AS nvarchar(50)), CONVERT(nvarchar(50), Name), TRY_CONVERT(int, Name) FROM dbo.Customer;")]
+    [InlineData("SELECT IDENTITY(int, 1, 1) AS n INTO #numbered FROM dbo.Customer;")]
+    [InlineData("SELECT ROW_NUMBER() OVER (PARTITION BY Name ORDER BY Id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) FROM dbo.Customer;")]
+    [InlineData("SELECT FIRST_VALUE(Name) IGNORE NULLS OVER (ORDER BY Id RANGE UNBOUNDED PRECEDING) FROM dbo.Customer;")]
+    [InlineData("SELECT Name COLLATE Latin1_General_CI_AS, GETDATE() AT TIME ZONE 'UTC' FROM dbo.Customer;")]
+    [InlineData("SELECT NEXT VALUE FOR SomeSequence FROM dbo.Customer;")]
+    [InlineData("SELECT STRING_AGG(Name, ',') WITHIN GROUP (ORDER BY Id) FROM dbo.Customer;")]
+    [InlineData("SELECT TRIM(LEADING ' ' FROM Name) FROM dbo.Customer;")]
+    [InlineData("SELECT Id FROM dbo.Customer GROUP BY GROUPING SETS ((Id), ());")]
+    [InlineData("SELECT Id FROM dbo.Customer GROUP BY ROLLUP (Id), CUBE (Name);")]
+    [InlineData("SELECT {fn NOW()}, {d '2026-01-01'} FROM dbo.Customer;")]
+    [InlineData("SELECT tSQLtPrivate::Make(), geography::Point(0, 0, 4326) FROM dbo.Customer;")]
+    [InlineData("SELECT x FROM dbo.Customer AS c CROSS APPLY (SELECT Name AS x WHERE Doc IS NOT NULL) AS a;")]
+    [InlineData("SELECT x FROM dbo.Customer AS c OUTER APPLY (SELECT TOP 1 o.Id AS x FROM sales.[Order] AS o WHERE o.CustomerId = Doc) AS a;")] // Doc is the outer c's
+    [InlineData("SELECT Anything;")] // no FROM
+    [InlineData("SELECT Anything FROM dbo.Customer AS c JOIN dbo.Missing AS m ON 1 = 1;")] // unknown source
+    [InlineData("SELECT StartTime FROM sys.fn_trace_gettable(N'x', DEFAULT);")] // unaliased function
+    [InlineData("INSERT #r (a) SELECT MIN(StartTime) FROM ::fn_trace_gettable(N'x', DEFAULT) WHERE EventClass = 1;")] // recovered syntax
+    [InlineData("SELECT Value FROM dbo.Customer CROSS APPLY STRING_SPLIT(Name, ',');")]
+    [InlineData("SELECT Name, StartTime FROM dbo.Customer CROSS JOIN sys.fn_trace_gettable(N'x', DEFAULT);")] // a known source beside an unbound one
+    [InlineData("CREATE TABLE #r (a int);\nINSERT #r (a) SELECT MIN(StartTime) FROM ::fn_trace_gettable(N'x', DEFAULT);")] // known INSERT target, recovered FROM
+    [InlineData("SELECT * FROM dbo.Customer AS c WHERE Id IN (SELECT CustomerId FROM sales.[Order]) AND Name > '';")] // correlated: Name is outer
+    [InlineData("UPDATE dbo.Customer SET Name = 'x' WHERE CURRENT OF customers;")]
+    [InlineData("INSERT INTO dbo.Customer (Anything) VALUES (Whatever);")] // column list and VALUES are not checked
+    [InlineData("MERGE dbo.Customer AS t USING sales.[Order] AS s ON t.Id = s.Id WHEN NOT MATCHED BY TARGET THEN INSERT (Id) VALUES (s.Id) WHEN MATCHED THEN UPDATE SET Name = 'x';")]
+    [InlineData("SELECT Id FROM dbo.Customer OPTION (MAXDOP 1, RECOMPILE);")]
+    [InlineData("SELECT Id FROM dbo.Customer FOR XML PATH('row'), ROOT('rows'), TYPE;")]
+    [InlineData("SELECT Id FROM dbo.Customer ORDER BY Id OFFSET 10 ROWS FETCH NEXT 5 ROWS ONLY;")]
+    [InlineData("SELECT TOP (10) WITH TIES Id FROM dbo.Customer ORDER BY Id;")]
+    [InlineData("SELECT * FROM dbo.Customer WITH (NOLOCK, INDEX(ix)) WHERE Id = 1;")]
+    [InlineData("SELECT Id FROM dbo.Orders;")] // synonym: columns unknown
+    [InlineData("USE Other;\nSELECT Anything FROM dbo.Customer;")]
+    public void ValidOrUnknowableUnqualifiedNames_AreNotReported(string sql) => AssertDiagnostics(sql, Bare);
+
+    [Fact]
+    public void UnqualifiedColumns_NeedExactEvidence()
+    {
+        AssertDiagnostics("SELECT Nmae FROM dbo.Customer;", Bare, Snapshot(CatalogueCompleteness.ObjectsOnly));
+        AssertDiagnostics("SELECT Nmae FROM dbo.Customer;", Bare, catalogue: null);
+        Assert.Equal("Invalid column name 'Nmae': no table in scope has it.", Analyse("SELECT Nmae FROM dbo.Customer;", Catalogue).Single().Message);
     }
 
     [Fact]
