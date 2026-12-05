@@ -96,7 +96,7 @@ internal static class SqlFormatCommand
         return (true, $"Format OK ({scope}): {result.Edits.Count} edit(s) in one undo step, {stopwatch.ElapsedMilliseconds} ms (buffer v{before} → v{buffer.CurrentSnapshot.Version.VersionNumber}). Ctrl+Z undoes it.");
     }
 
-    private static (IWpfTextView? View, string Problem) ActiveSqlView(System.IServiceProvider services)
+    internal static (IWpfTextView? View, string Problem) ActiveSqlView(System.IServiceProvider services)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
         if (services.GetService(typeof(SVsTextManager)) is not IVsTextManager textManager

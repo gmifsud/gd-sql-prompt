@@ -40,6 +40,7 @@ public sealed class LanguageServerTests : IAsyncDisposable
         Assert.Equal(1, capabilities.GetProperty("textDocumentSync").GetInt32());
         Assert.True(capabilities.GetProperty("documentFormattingProvider").GetBoolean());
         Assert.Contains("@", capabilities.GetProperty("completionProvider").GetProperty("triggerCharacters").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(["refactor.rewrite"], capabilities.GetProperty("codeActionProvider").GetProperty("codeActionKinds").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal(["(", ","], capabilities.GetProperty("signatureHelpProvider").GetProperty("triggerCharacters").EnumerateArray().Select(e => e.GetString()));
     }
 
@@ -101,6 +102,32 @@ public sealed class LanguageServerTests : IAsyncDisposable
         Assert.Equal([13, 19], signature.Parameters[1].Label); // "length"
         Assert.Null(none);
     }
+
+    [Fact]
+    public async Task CodeAction_ExpandsTheWildcard_OrIsDisabledWithTheReason()
+    {
+        await InitializeAsync();
+        await OpenAsync("CREATE TABLE #t (A int, [B C] int);\nSELECT * FROM #t;\nSELECT * FROM dbo.Elsewhere;", version: 1);
+        await _sink.NextAsync(Ct);
+
+        var expand = await CodeActionsAsync(1, 8);
+        var disabled = await CodeActionsAsync(2, 8);
+        var none = await CodeActionsAsync(0, 3);
+
+        var action = Assert.Single(expand);
+        Assert.Equal(("Expand wildcard (2 columns)", "refactor.rewrite"), (action.Title, action.Kind));
+        var edit = Assert.Single(action.Edit!.Changes[Uri]);
+        Assert.Equal((new LspRange(new LspPosition(1, 7), new LspPosition(1, 8)), "A,\n       [B C]"), (edit.Range, edit.NewText));
+        Assert.NotNull(Assert.Single(disabled).Disabled);
+        Assert.Null(disabled[0].Edit);
+        Assert.Empty(none);
+    }
+
+    private Task<LspCodeAction[]> CodeActionsAsync(int line, int character) =>
+        _client.InvokeWithParameterObjectAsync<LspCodeAction[]>(
+            "textDocument/codeAction",
+            new { textDocument = new { uri = Uri }, range = new { start = new { line, character }, end = new { line, character } }, context = new { diagnostics = Array.Empty<object>() } },
+            Ct);
 
     [Fact]
     public async Task Formatting_ReturnsMinimalEdits()

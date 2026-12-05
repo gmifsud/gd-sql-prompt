@@ -69,6 +69,32 @@ public sealed class EngineCompletionItem
     public string? Detail { get; }
 }
 
+/// <summary>The engine's wildcard expansion (CMP-010) for one snapshot: edits plus a name-free summary.</summary>
+public sealed class EngineWildcardResult
+{
+    public EngineWildcardResult(object? tag, IReadOnlyList<EngineTextEdit> edits, string? summary, bool expandable, string? error)
+    {
+        Tag = tag;
+        Edits = edits;
+        Summary = summary;
+        Expandable = expandable;
+        Error = error;
+    }
+
+    public object? Tag { get; }
+
+    /// <summary>Non-overlapping, in document order; offsets refer to the snapshot sent.</summary>
+    public IReadOnlyList<EngineTextEdit> Edits { get; }
+
+    /// <summary>"Expand 2 wildcards (14 columns)", or why none could be expanded; null when there is no wildcard.</summary>
+    public string? Summary { get; }
+
+    public bool Expandable { get; }
+
+    /// <summary>Why the engine could not be asked; null on success.</summary>
+    public string? Error { get; }
+}
+
 /// <summary>One parameter of an <see cref="EngineSignature"/>: where its text is in the label.</summary>
 public sealed class EngineSignatureParameter
 {
@@ -278,6 +304,8 @@ public sealed class PublishedDiagnostics
 /// </remarks>
 public sealed class EngineConnection : IDisposable
 {
+    private static readonly string[] RefactorKinds = ["refactor.rewrite"];
+
     public const int MaxRestartsPerMinute = 5;
 
     private readonly Func<ProcessStartInfo> _startInfo;
@@ -847,6 +875,81 @@ public sealed class EngineConnection : IDisposable
         catch (Exception exception) when (exception is OperationCanceledException or ConnectionLostException or ObjectDisposedException or RemoteInvocationException or System.IO.IOException)
         {
             return Array.Empty<EngineCompletionItem>();
+        }
+    }
+
+    /// <summary>
+    /// Asks the engine to expand the wildcard at <paramref name="start"/> (when <paramref name="end"/> equals it) or every
+    /// wildcard in [<paramref name="start"/>, <paramref name="end"/>) of <paramref name="text"/>, which is sent first so
+    /// the edits refer to exactly that snapshot (as <see cref="FormatAsync"/>).
+    /// </summary>
+    public async Task<EngineWildcardResult> ExpandWildcardsAsync(string uri, DocumentText text, int start, int end, CancellationToken cancellationToken)
+    {
+        OpenDocument? document;
+        JsonRpc? rpc;
+        Task ready;
+        lock (_gate)
+        {
+            _documents.TryGetValue(uri, out document);
+            (rpc, ready) = (_rpc, _ready);
+        }
+
+        if (document is null || rpc is null)
+        {
+            return new EngineWildcardResult(text.Tag, Array.Empty<EngineTextEdit>(), null, false, "the engine is not running or the document is not tracked");
+        }
+
+        try
+        {
+            document.Debounce?.Change(Timeout.Infinite, Timeout.Infinite);
+            await SendChangeAsync(document, text).ConfigureAwait(false);
+            await ready.ConfigureAwait(false);
+
+            var lineStarts = LineStarts(text.Text);
+            var actions = await rpc.InvokeWithParameterObjectAsync<JToken>(
+                "textDocument/codeAction",
+                new
+                {
+                    textDocument = new { uri },
+                    range = new { start = Position(lineStarts, start), end = Position(lineStarts, end) },
+                    context = new { diagnostics = Array.Empty<object>(), only = RefactorKinds },
+                },
+                cancellationToken).ConfigureAwait(false);
+            if ((actions as JArray)?.FirstOrDefault() is not JObject action)
+            {
+                return new EngineWildcardResult(text.Tag, Array.Empty<EngineTextEdit>(), null, false, null);
+            }
+
+            if (action["disabled"]?.Value<string>("reason") is { } reason)
+            {
+                return new EngineWildcardResult(text.Tag, Array.Empty<EngineTextEdit>(), reason, false, null);
+            }
+
+            var edits = new List<EngineTextEdit>();
+            foreach (var edit in action["edit"]?["changes"]?[uri] as JArray ?? new JArray())
+            {
+                var from = Offset(lineStarts, text.Text.Length, edit["range"]?["start"]);
+                var to = Offset(lineStarts, text.Text.Length, edit["range"]?["end"]);
+                if (from < 0 || to < from)
+                {
+                    return new EngineWildcardResult(text.Tag, Array.Empty<EngineTextEdit>(), null, false, "the engine returned an edit outside the document");
+                }
+
+                edits.Add(new EngineTextEdit(from, to - from, edit.Value<string>("newText") ?? string.Empty));
+            }
+
+            edits.Sort((a, b) => a.Start.CompareTo(b.Start));
+            var summary = action.Value<string>("title");
+            var problem = action["data"]?.Value<string>("problem");
+            return new EngineWildcardResult(text.Tag, edits, problem is null ? summary : $"{summary}; others left: {problem}", edits.Count > 0, null);
+        }
+        catch (OperationCanceledException)
+        {
+            return new EngineWildcardResult(text.Tag, Array.Empty<EngineTextEdit>(), null, false, "timed out or cancelled");
+        }
+        catch (Exception exception) when (exception is ConnectionLostException or ObjectDisposedException or RemoteInvocationException or System.IO.IOException)
+        {
+            return new EngineWildcardResult(text.Tag, Array.Empty<EngineTextEdit>(), null, false, "the engine connection failed: " + exception.GetType().Name);
         }
     }
 

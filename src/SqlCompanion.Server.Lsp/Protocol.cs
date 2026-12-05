@@ -32,6 +32,24 @@ public sealed record DocumentRangeFormattingParams(TextDocumentIdentifier TextDo
 
 public sealed record LspTextEdit(LspRange Range, string NewText);
 
+public sealed record CodeActionContext(IReadOnlyList<string>? Only);
+
+public sealed record CodeActionParams(TextDocumentIdentifier TextDocument, LspRange Range, CodeActionContext? Context);
+
+public sealed record LspWorkspaceEdit(IReadOnlyDictionary<string, IReadOnlyList<LspTextEdit>> Changes);
+
+public sealed record LspCodeActionDisabled(string Reason);
+
+/// <summary>Counts behind a wildcard expansion action, for hosts that report them (CMP-010).</summary>
+public sealed record WildcardActionData(int Wildcards, int Expanded, int Columns, string? Problem);
+
+public sealed record LspCodeAction(
+    string Title,
+    string Kind,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] LspWorkspaceEdit? Edit,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] LspCodeActionDisabled? Disabled,
+    WildcardActionData Data);
+
 /// <summary><c>sqlwc/setConnection</c>: the document's server and database; a null server clears it.</summary>
 /// <summary>
 /// <c>sqlwc/setConnection</c>. For SQL authentication the host passes the login and password of its own connection;

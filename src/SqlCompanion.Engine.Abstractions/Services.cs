@@ -63,6 +63,21 @@ public interface IFormattingService
     ValueTask<ImmutableArray<TextEdit>> FormatAsync(DocumentSnapshot document, TextSpan? range, FormattingOptions? options, CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// The wildcards found in a range and the edits that expand those whose columns are known exactly (CMP-010).
+/// <paramref name="Problem"/> says, without object names, why the first wildcard left alone could not be expanded.
+/// </summary>
+public sealed record WildcardExpansion(ImmutableArray<TextEdit> Edits, int Wildcards, int Columns, string? Problem);
+
+public interface IWildcardExpansionService
+{
+    /// <summary>
+    /// Expands <c>*</c> and <c>alias.*</c> select items: the one touching the caret when <paramref name="range"/> is
+    /// empty, otherwise every one overlapping it.
+    /// </summary>
+    ValueTask<WildcardExpansion> ExpandAsync(DocumentSnapshot document, TextSpan range, CancellationToken cancellationToken);
+}
+
 /// <summary>One parameter of a signature: where its text is in the signature's label.</summary>
 public sealed record SignatureParameter(int Start, int Length, string? Documentation);
 

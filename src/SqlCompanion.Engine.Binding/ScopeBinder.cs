@@ -585,7 +585,7 @@ public sealed class ScopeBinder
         }
     }
 
-    private static List<List<SyntaxElement>> SplitAtCommas(ImmutableArray<SyntaxElement> children, int start, int end)
+    internal static List<List<SyntaxElement>> SplitAtCommas(ImmutableArray<SyntaxElement> children, int start, int end)
     {
         var items = new List<List<SyntaxElement>> { new() };
         for (var i = start; i < end; i++)

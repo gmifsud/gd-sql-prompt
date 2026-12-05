@@ -30,6 +30,7 @@ public sealed class SsmsHostPackage : AsyncPackage
     private const int DiagnosticsCommandId = 0x0100;
     private const int CompletionModeCommandId = 0x0101;
     private const int FormatSqlCommandId = 0x0102;
+    private const int ExpandWildcardsCommandId = 0x0103;
 
     private string _hostDescription = "(not captured)";
     private CompletionModeController? _modeController;
@@ -63,6 +64,7 @@ public sealed class SsmsHostPackage : AsyncPackage
             commands.AddCommand(new MenuCommand(OnDiagnostics, new CommandID(CommandSet, DiagnosticsCommandId)));
             commands.AddCommand(new MenuCommand(OnCycleCompletionMode, new CommandID(CommandSet, CompletionModeCommandId)));
             commands.AddCommand(new MenuCommand(OnFormatSql, new CommandID(CommandSet, FormatSqlCommandId)));
+            commands.AddCommand(new MenuCommand(OnExpandWildcards, new CommandID(CommandSet, ExpandWildcardsCommandId)));
             SpikeLog.Info($"Commands registered: Tools > SQL Companion: S1 diagnostics / completion mode (current: {CompletionModeSettings.Mode}) / format SQL.");
         }
         else
@@ -229,6 +231,27 @@ public sealed class SsmsHostPackage : AsyncPackage
             }
 
             VsShellUtilities.ShowMessageBox(this, message, "SQL Companion - format", OLEMSGICON.OLEMSGICON_INFO, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
+        });
+    }
+
+    /// <summary>Expand wildcards (CMP-010): every <c>*</c> in the selection, or in the whole window; one undo step.</summary>
+    private void OnExpandWildcards(object sender, EventArgs e)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        _ = JoinableTaskFactory.RunAsync(async () =>
+        {
+            var (ok, message) = await WildcardCommand.RunAsync(this, JoinableTaskFactory);
+            await JoinableTaskFactory.SwitchToMainThreadAsync();
+            SpikeLog.Info(message); // name-free: counts and reasons only
+            if (GetService(typeof(EnvDTE.DTE)) is EnvDTE.DTE dte)
+            {
+                dte.StatusBar.Text = message;
+            }
+
+            if (!ok)
+            {
+                VsShellUtilities.ShowMessageBox(this, message, "SQL Companion - expand wildcards", OLEMSGICON.OLEMSGICON_INFO, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
+            }
         });
     }
 

@@ -35,7 +35,8 @@ public static class LanguageServerHost
             new SqlFormattingService(StyleProfile.Default),
             new CompositeDiagnosticService(new SyntaxDiagnosticService(), new ResolutionDiagnosticService(connections)),
             connections,
-            new SignatureHelpService(connections));
+            new SignatureHelpService(connections),
+            new WildcardExpansionService(connections));
 
         var rpc = new JsonRpc(new HeaderDelimitedMessageHandler(sending, receiving, CreateFormatter()))
         {

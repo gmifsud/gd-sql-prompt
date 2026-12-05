@@ -169,6 +169,30 @@ public sealed class EngineConnectionTests : IDisposable
     }
 
     [Fact]
+    public async Task ExpandWildcards_SendsTheSnapshot_AndReturnsEditsForIt_OrTheReason()
+    {
+        _text = "SELECT 1;";
+        _engine.Open(Uri, Capture);
+        Next();
+
+        const string Text = "CREATE TABLE #t (A int, B int);\r\nSELECT * FROM #t;\r\nSELECT * FROM dbo.Elsewhere;";
+        var tag = new object();
+        var atCaret = await _engine.ExpandWildcardsAsync(Uri, new DocumentText(Text, tag), 40, 40, TestContext.Current.CancellationToken);
+        var everywhere = await _engine.ExpandWildcardsAsync(Uri, new DocumentText(Text, tag), 0, Text.Length, TestContext.Current.CancellationToken);
+        var none = await _engine.ExpandWildcardsAsync(Uri, new DocumentText(Text, tag), 3, 3, TestContext.Current.CancellationToken);
+
+        Assert.Same(tag, atCaret.Tag);
+        var edit = Assert.Single(atCaret.Edits);
+        Assert.Equal((40, 1, "A,\r\n       B"), (edit.Start, edit.Length, edit.NewText));
+        Assert.Equal("Expand wildcard (2 columns)", atCaret.Summary);
+        Assert.True(atCaret.Expandable);
+        Assert.Single(everywhere.Edits);
+        Assert.StartsWith("Expand 1 of 2 wildcards (2 columns); others left: ", everywhere.Summary, StringComparison.Ordinal);
+        Assert.Null(none.Summary);
+        Assert.False(none.Expandable);
+    }
+
+    [Fact]
     public async Task Completion_InsideAStringLiteral_IsEmpty()
     {
         _text = "SELECT 'abc";

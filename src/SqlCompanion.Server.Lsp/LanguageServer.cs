@@ -15,21 +15,24 @@ namespace SqlCompanion.Server.Lsp;
 public sealed class LanguageServer : IDisposable
 {
     private const string DiagnosticSource = "sqlwc";
+    private const string RefactorRewrite = "refactor.rewrite";
 
     private readonly ICompletionService completion;
     private readonly IFormattingService formatting;
     private readonly IDiagnosticService diagnostics;
     private readonly DocumentConnections? connections;
     private readonly ISignatureHelpService? signatures;
+    private readonly IWildcardExpansionService? wildcards;
     private readonly DocumentStore _documents = new();
     private readonly ConcurrentDictionary<string, int> _analysisGeneration = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _publishing = new(1, 1);
     private readonly TaskCompletionSource<int> _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _shutdownRequested;
 
-    public LanguageServer(ICompletionService completion, IFormattingService formatting, IDiagnosticService diagnostics, DocumentConnections? connections = null, ISignatureHelpService? signatures = null)
+    public LanguageServer(ICompletionService completion, IFormattingService formatting, IDiagnosticService diagnostics, DocumentConnections? connections = null, ISignatureHelpService? signatures = null, IWildcardExpansionService? wildcards = null)
     {
         this.signatures = signatures;
+        this.wildcards = wildcards;
         this.completion = completion;
         this.formatting = formatting;
         this.diagnostics = diagnostics;
@@ -65,6 +68,7 @@ public sealed class LanguageServer : IDisposable
             completionProvider = new { triggerCharacters = new[] { "@", "." } },
             signatureHelpProvider = new { triggerCharacters = new[] { "(", "," }, retriggerCharacters = new[] { " " } },
             documentFormattingProvider = true,
+            codeActionProvider = new { codeActionKinds = new[] { RefactorRewrite } },
             documentRangeFormattingProvider = true,
         },
         serverInfo = new { name = "sqlwc-lsp", version = BuildVersion },
@@ -187,6 +191,49 @@ public sealed class LanguageServer : IDisposable
                 [.. s.Parameters.Select(p => new LspParameterInformation([p.Start, p.Start + p.Length], p.Documentation))]))],
             help.ActiveSignature,
             help.ActiveParameter);
+    }
+
+    /// <summary>
+    /// CMP-010: one <c>refactor.rewrite</c> action expanding the wildcard at the caret (empty range) or every wildcard
+    /// in the range. Disabled, with the reason, when wildcards are there but none can be expanded exactly.
+    /// </summary>
+    [JsonRpcMethod("textDocument/codeAction", UseSingleObjectParameterDeserialization = true)]
+    public async Task<IReadOnlyList<LspCodeAction>> CodeActionAsync(CodeActionParams parameters, CancellationToken cancellationToken)
+    {
+        var only = parameters.Context?.Only;
+        if (wildcards is null
+            || only is { Count: > 0 } && !only.Any(k => RefactorRewrite.StartsWith(k, StringComparison.Ordinal))
+            || !_documents.TryGet(parameters.TextDocument.Uri, out var snapshot))
+        {
+            return [];
+        }
+
+        var lines = new LineMap(snapshot.Text);
+        var span = TextSpan.FromBounds(lines.GetOffset(ToLinePosition(parameters.Range.Start)), lines.GetOffset(ToLinePosition(parameters.Range.End)));
+        var result = await wildcards.ExpandAsync(snapshot, span, cancellationToken).ConfigureAwait(false);
+        if (result.Wildcards == 0)
+        {
+            return [];
+        }
+
+        var expanded = result.Edits.Length;
+        var data = new WildcardActionData(result.Wildcards, expanded, result.Columns, result.Problem);
+        if (expanded == 0)
+        {
+            return [new LspCodeAction(result.Wildcards == 1 ? "Expand wildcard" : "Expand wildcards", RefactorRewrite, null, new LspCodeActionDisabled(result.Problem ?? "nothing to expand"), data)];
+        }
+
+        var title = (result.Wildcards, expanded) switch
+        {
+            (1, _) => $"Expand wildcard ({result.Columns} columns)",
+            var (all, done) when all == done => $"Expand {done} wildcards ({result.Columns} columns)",
+            var (all, done) => $"Expand {done} of {all} wildcards ({result.Columns} columns)",
+        };
+        var edits = new Dictionary<string, IReadOnlyList<LspTextEdit>>(StringComparer.Ordinal)
+        {
+            [snapshot.Uri] = [.. result.Edits.Select(e => new LspTextEdit(ToLspRange(lines, e.Span), e.NewText))],
+        };
+        return [new LspCodeAction(title, RefactorRewrite, new LspWorkspaceEdit(edits), null, data)];
     }
 
     [JsonRpcMethod("textDocument/formatting", UseSingleObjectParameterDeserialization = true)]
