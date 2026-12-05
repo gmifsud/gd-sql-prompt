@@ -110,7 +110,7 @@ internal sealed class CompletionSource : IAsyncCompletionSource
                     filters: ImmutableArray<CompletionFilter>.Empty,
                     suffix: i.Detail ?? Suffix,
                     insertText: i.IsSnippet ? i.Label : i.InsertText ?? i.Label, // a snippet is expanded on commit, not inserted
-                    sortText: RankOf(i.Kind) + i.Label,
+                    sortText: i.SortText ?? RankOf(i.Kind) + i.Label, // CMP-011: the engine's ranking
                     filterText: i.Label,
                     attributeIcons: ImmutableArray<ImageElement>.Empty);
                 item.Properties.AddProperty(EngineItemKey, i);
@@ -142,7 +142,10 @@ internal sealed class CompletionSource : IAsyncCompletionSource
         _ => KeywordIcon,
     };
 
-    /// <summary>Join suggestions (only where a join is being written) first, then columns, variables, objects, schemas, snippets, keywords.</summary>
+    /// <summary>
+    /// For an engine without ranking (no <c>sortText</c>): join suggestions (only where a join is being written) first,
+    /// then columns, variables, objects, schemas, snippets, keywords.
+    /// </summary>
     private static string RankOf(int kind) => kind switch
     {
         18 => "!",

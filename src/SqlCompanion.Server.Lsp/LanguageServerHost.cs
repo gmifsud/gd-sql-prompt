@@ -22,6 +22,7 @@ public static class LanguageServerHost
     /// <param name="snippets">Built-in and custom snippets; null for built-ins only (tests).</param>
     /// <param name="relationships">Configured join relationships (CMP-008); null for foreign keys only (tests).</param>
     /// <param name="aliases">Alias conventions (CMP-007); null for the defaults (tests).</param>
+    /// <param name="usage">Local usage history for ranking (CMP-011); null ranks by relevance and label only.</param>
     public static (JsonRpc Rpc, LanguageServer Server) Start(
         Stream sending,
         Stream receiving,
@@ -29,17 +30,21 @@ public static class LanguageServerHost
         SqlCompanion.Engine.Metadata.ICatalogueStore? catalogueStore = null,
         SnippetLibrary? snippets = null,
         RelationshipLibrary? relationships = null,
-        AliasSettings? aliases = null)
+        AliasSettings? aliases = null,
+        UsageHistory? usage = null)
     {
         var connections = new DocumentConnections(catalogueProvider, message => Console.Error.WriteLine(message), catalogueStore);
         var server = new LanguageServer(
-            new SnippetCompletionService(new SchemaCompletionService(connections, relationships, aliases is null ? null : () => aliases.Current), snippets ?? new SnippetLibrary([])),
+            new RankedCompletionService(
+                new SnippetCompletionService(new SchemaCompletionService(connections, relationships, aliases is null ? null : () => aliases.Current), snippets ?? new SnippetLibrary([])),
+                usage),
             new SqlFormattingService(StyleProfile.Default),
             new CompositeDiagnosticService(new SyntaxDiagnosticService(), new ResolutionDiagnosticService(connections)),
             connections,
             new SignatureHelpService(connections),
             new WildcardExpansionService(connections),
-            new ColumnPickerService(connections));
+            new ColumnPickerService(connections),
+            usage);
 
         var rpc = new JsonRpc(new HeaderDelimitedMessageHandler(sending, receiving, CreateFormatter()))
         {

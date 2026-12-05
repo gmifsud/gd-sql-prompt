@@ -47,7 +47,14 @@ internal sealed class CommitManager(IVsEditorAdaptersFactoryService adapters) : 
     public CommitResult TryCommit(IAsyncCompletionSession session, ITextBuffer buffer, CompletionItem item, char typedChar, CancellationToken token)
     {
         Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread(); // the editor commits on the UI thread
-        if (item.Source is CompletionSource && typedChar is '\0' or '\t' or '\n' or '\r'
+        var inserts = typedChar is '\0' or '\t' or '\n' or '\r'; // Tab, Enter, double-click
+        if (item.Source is CompletionSource && inserts && item.Properties.TryGetProperty(CompletionSource.EngineItemKey, out EngineCompletionItem chosen)
+            && EngineHost.UriOf(buffer) is { } uri)
+        {
+            EngineHost.Engine.NotifyCompletionAccepted(uri, chosen); // CMP-011: ranks it higher next time (local history)
+        }
+
+        if (item.Source is CompletionSource && inserts
             && item.Properties.TryGetProperty(CompletionSource.EngineItemKey, out EngineCompletionItem engineItem)
             && engineItem.IsSnippet && engineItem.InsertText is { } template)
         {

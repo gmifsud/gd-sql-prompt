@@ -15,6 +15,7 @@ public sealed class EngineConnectionTests : IDisposable
     private readonly BlockingCollection<PublishedDiagnostics> _published = [];
     private readonly ConcurrentQueue<string> _log = new();
     private readonly SemaphoreSlim _ready = new(0);
+    private readonly string _profile = Directory.CreateTempSubdirectory("sqlc-s1-").FullName;
     private string _text = string.Empty;
     private int _snapshot;
 
@@ -25,12 +26,14 @@ public sealed class EngineConnectionTests : IDisposable
         _engine = Create(ServerStartInfo);
     }
 
-    private static ProcessStartInfo ServerStartInfo()
+    private ProcessStartInfo ServerStartInfo()
     {
         // The engine assembly is copied next to the tests; run it with the shared runtime, as the VSIX's apphost does.
         var serverDll = typeof(LanguageServer).Assembly.Location;
         var info = new ProcessStartInfo("dotnet", $"\"{serverDll}\"");
         info.Environment["SQLCOMPANION_CATALOGUE_STORE"] = "off"; // tests never write to the user's profile
+        info.Environment["SQLCOMPANION_USAGE_HISTORY"] = Path.Combine(_profile, "usage.json");
+        info.Environment["SQLCOMPANION_RANKING"] = Path.Combine(_profile, "ranking.json");
         return info;
     }
 
@@ -130,6 +133,41 @@ public sealed class EngineConnectionTests : IDisposable
 
         Assert.Contains(items, i => i.Label == "@Count" && i.Kind == 6);
         Assert.Contains(items, i => i.Label == "SELECT" && i.Kind == 14);
+    }
+
+    [Fact]
+    public async Task Completion_CarriesTheEnginesRank_AndAnAcceptedItemRisesWithinItsTier()
+    {
+        _text = "DECLARE @a INT, @b INT;\nSELECT ";
+        _engine.Open(Uri, Capture);
+        Next();
+
+        var items = await _engine.CompleteAsync(Uri, line: 1, character: 7, TestContext.Current.CancellationToken);
+        Assert.Equal(items.Select(i => i.SortText), items.Select(i => i.SortText).OrderBy(t => t, StringComparer.Ordinal)); // CMP-011
+        Assert.Equal(["@a", "@b"], items.Take(2).Select(i => i.Label));
+
+        _engine.NotifyCompletionAccepted(Uri, items[1]);
+
+        // Fire-and-forget: the notification may reach the engine after the next request.
+        var deadline = DateTime.UtcNow + Timeout;
+        IReadOnlyList<EngineCompletionItem> again;
+        do
+        {
+            again = await _engine.CompleteAsync(Uri, line: 1, character: 7, TestContext.Current.CancellationToken);
+        }
+        while (again[0].Label != "@b" && DateTime.UtcNow < deadline && await Delay());
+
+        Assert.Equal(["@b", "@a"], again.Take(2).Select(i => i.Label));
+        Assert.Equal(CompletionItemKindKeyword, again[^1].Kind); // keywords stay last: usage reorders only within a tier
+        Assert.True(File.Exists(Path.Combine(_profile, "usage.json")));
+    }
+
+    private const int CompletionItemKindKeyword = 14;
+
+    private static async Task<bool> Delay()
+    {
+        await Task.Delay(20, TestContext.Current.CancellationToken);
+        return true;
     }
 
     [Fact]
@@ -398,6 +436,14 @@ public sealed class EngineConnectionTests : IDisposable
         _engine.Dispose();
         _published.Dispose();
         _ready.Dispose();
+        try
+        {
+            Directory.Delete(_profile, recursive: true);
+        }
+        catch (IOException)
+        {
+            // the engine may still be closing the file; the temp folder is the OS's to clean
+        }
     }
 
     private PublishedDiagnostics Next() =>

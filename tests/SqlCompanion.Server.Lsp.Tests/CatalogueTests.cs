@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Nerdbank.Streams;
+using SqlCompanion.Engine.Binding;
 using SqlCompanion.Engine.Metadata;
 using StreamJsonRpc;
 
@@ -16,11 +17,12 @@ public sealed class CatalogueTests : IAsyncDisposable
     private readonly JsonRpc _serverRpc;
     private readonly FakeProvider _provider = new();
     private readonly PublishedDiagnostics _published = new();
+    private readonly UsageHistory _usage = new(null);
 
     public CatalogueTests()
     {
         var (clientStream, serverStream) = FullDuplexStream.CreatePair();
-        (_serverRpc, _) = LanguageServerHost.Start(serverStream, serverStream, _provider);
+        (_serverRpc, _) = LanguageServerHost.Start(serverStream, serverStream, _provider, usage: _usage);
         _client = new JsonRpc(new HeaderDelimitedMessageHandler(clientStream, clientStream, LanguageServerHost.CreateFormatter()));
         _client.AddLocalRpcTarget(_published);
         _client.StartListening();
@@ -99,6 +101,25 @@ public sealed class CatalogueTests : IAsyncDisposable
 
         Assert.Equal((2 /* Method: procedure */, 2 /* snippet format */), (procedure.Kind, procedure.InsertTextFormat));
         Assert.Equal("GetOrders\n    @CustomerId = ${1:NULL}$0 -- int", procedure.InsertText);
+    }
+
+    [Fact]
+    public async Task Completion_ComesInRankOrder_AndAnAcceptedItemRisesWithinItsTier()
+    {
+        await OpenAsync("SELECT * FROM ");
+        await SetConnectionAsync("windows");
+        await WaitForStateAsync("ready");
+
+        var ranked = (await CompleteAsync(0, 14)).Items;
+        Assert.Equal(ranked.Select(i => i.SortText), ranked.Select(i => i.SortText).Order(StringComparer.Ordinal)); // CMP-011
+        Assert.Equal(["Customer", "Orders"], ranked.Take(2).Select(i => i.Label));
+
+        await _client.NotifyWithParameterObjectAsync("sqlwc/completionAccepted", new { textDocument = new { uri = Uri }, label = "Orders", kind = 22 });
+        var labels = (await CompleteAsync(0, 14)).Items.Select(i => i.Label).ToList();
+
+        Assert.Equal(["Orders", "Customer"], labels.Take(2));
+        Assert.True(labels.IndexOf("dbo") > 1, "the schema stays in its own tier");
+        Assert.Equal(1, _usage.Count);
     }
 
     [Fact]

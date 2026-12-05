@@ -45,6 +45,12 @@ public sealed record CompletionItem(string Label, CompletionItemKind Kind, strin
     /// (a procedure's execution template, CMP-006).
     /// </summary>
     public bool InsertTextIsSnippet { get; init; }
+
+    /// <summary>
+    /// How relevant the item is where it is offered — lower comes first (CMP-011). Null: the default for its kind.
+    /// Ranking orders by this, then by local usage, then by label.
+    /// </summary>
+    public int? Relevance { get; init; }
 }
 
 /// <param name="Items">Candidate completions.</param>

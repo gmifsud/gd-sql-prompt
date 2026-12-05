@@ -119,27 +119,57 @@ public sealed record AliasConventions
 /// </summary>
 public sealed class AliasSettings
 {
-    public static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(2);
+    public static readonly TimeSpan RefreshInterval = WatchedSettingsFile<AliasConventions>.RefreshInterval;
 
-    private readonly string _path;
-    private readonly Action<string> _log;
-    private readonly TimeProvider _time;
-    private readonly Lock _gate = new();
-    private AliasConventions _current = AliasConventions.Default;
-    private DateTime _stamp = DateTime.MinValue;
-    private DateTimeOffset _checked = DateTimeOffset.MinValue;
+    private readonly WatchedSettingsFile<AliasConventions> _file;
 
-    public AliasSettings(string path, Action<string>? log = null, TimeProvider? time = null)
-    {
-        _path = path;
-        _log = log ?? (_ => { });
-        _time = time ?? TimeProvider.System;
-    }
+    public AliasSettings(string path, Action<string>? log = null, TimeProvider? time = null) =>
+        _file = new WatchedSettingsFile<AliasConventions>(path, "Aliases", AliasConventions.Default, stream =>
+            AliasConventions.From(JsonSerializer.Deserialize(stream, AliasJsonContext.Default.AliasFile) ?? new AliasFile(null, null, null, null, null)), log, time);
 
     public static string DefaultPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SqlCompanion", "aliases.json");
 
-    public AliasConventions Current
+    public AliasConventions Current => _file.Current;
+}
+
+/// <summary>
+/// A per-user JSON settings file re-read when its time stamp changes, checked at most every <see cref="RefreshInterval"/>:
+/// missing means <c>defaults</c>; a broken file is logged by file name (never its contents) and the defaults are used.
+/// </summary>
+internal sealed class WatchedSettingsFile<T>
+{
+    public static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(2);
+
+    private readonly string _path;
+    private readonly string _area;
+    private readonly T _defaults;
+    private readonly Func<Stream, T> _read;
+    private readonly Action<string> _log;
+    private readonly TimeProvider _time;
+    private readonly Lock _gate = new();
+    private T _current;
+    private DateTime _stamp = DateTime.MinValue;
+    private DateTimeOffset _checked = DateTimeOffset.MinValue;
+
+    /// <param name="path">The file.</param>
+    /// <param name="area">Prefix of the log messages (<c>Aliases</c>).</param>
+    /// <param name="defaults">The value while the file is missing or broken.</param>
+    /// <param name="read">Parses the file; throws <see cref="JsonException"/> when it is malformed.</param>
+    /// <param name="log">Name-free messages.</param>
+    /// <param name="time">Clock for the refresh interval.</param>
+    public WatchedSettingsFile(string path, string area, T defaults, Func<Stream, T> read, Action<string>? log, TimeProvider? time)
+    {
+        _path = path;
+        _area = area;
+        _defaults = defaults;
+        _current = defaults;
+        _read = read;
+        _log = log ?? (_ => { });
+        _time = time ?? TimeProvider.System;
+    }
+
+    public T Current
     {
         get
         {
@@ -156,7 +186,7 @@ public sealed class AliasSettings
                 if (stamp != _stamp)
                 {
                     _stamp = stamp;
-                    _current = stamp == DateTime.MinValue ? AliasConventions.Default : Read();
+                    _current = stamp == DateTime.MinValue ? _defaults : Read();
                 }
 
                 return _current;
@@ -164,20 +194,20 @@ public sealed class AliasSettings
         }
     }
 
-    private AliasConventions Read()
+    private T Read()
     {
         var name = Path.GetFileName(_path);
         try
         {
             using var stream = File.OpenRead(_path);
-            var file = JsonSerializer.Deserialize(stream, AliasJsonContext.Default.AliasFile) ?? new AliasFile(null, null, null, null, null);
-            _log($"Aliases: {name} loaded.");
-            return AliasConventions.From(file);
+            var value = _read(stream);
+            _log($"{_area}: {name} loaded.");
+            return value;
         }
         catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
         {
-            _log($"Aliases: {name} could not be read ({exception.GetType().Name}); defaults used.");
-            return AliasConventions.Default;
+            _log($"{_area}: {name} could not be read ({exception.GetType().Name}); defaults used.");
+            return _defaults;
         }
     }
 }

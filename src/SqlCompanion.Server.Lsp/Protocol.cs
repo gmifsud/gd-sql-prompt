@@ -85,13 +85,24 @@ public sealed record LspCatalogueStatus(string State, string? Server, string? Da
 /// <param name="InsertText">Text to insert instead of the label (a snippet template when the format is 2).</param>
 /// <param name="InsertTextFormat">1 plain text, 2 snippet (LSP).</param>
 /// <param name="Documentation">Longer help, e.g. a snippet's preview.</param>
+/// <param name="SortText">The item's place in the engine's ranking (CMP-011), compared ordinally.</param>
 public sealed record LspCompletionItem(
     string Label,
     int Kind,
     string? Detail,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? InsertText = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int? InsertTextFormat = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Documentation = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Documentation = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? SortText = null);
+
+/// <summary>
+/// <c>sqlwc/completionAccepted</c> (client → server notification, CMP-011): the user inserted this item. It feeds the
+/// local usage history; the server answers nothing.
+/// </summary>
+/// <param name="TextDocument">The document it was inserted in.</param>
+/// <param name="Label">The item's label, as the server sent it.</param>
+/// <param name="Kind">The item's LSP <c>CompletionItemKind</c>, as the server sent it.</param>
+public sealed record CompletionAcceptedParams(TextDocumentIdentifier TextDocument, string Label, int Kind);
 
 /// <summary>LSP <c>ParameterInformation</c>: <c>label</c> is the [start, end) offsets of the parameter in the signature's label.</summary>
 public sealed record LspParameterInformation(

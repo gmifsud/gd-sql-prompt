@@ -32,7 +32,21 @@ var aliases = new AliasSettings(
     string.IsNullOrWhiteSpace(aliasFile) ? AliasSettings.DefaultPath : aliasFile,
     message => Console.Error.WriteLine(message));
 
-var (rpc, server) = LanguageServerHost.Start(stdout, stdin, catalogueStore: store, snippets: snippets, relationships: relationships, aliases: aliases);
+// Ranking (CMP-011): the completions this user chooses, kept in %LOCALAPPDATA%\SqlCompanion\usage.json (or the file the
+// variable names, or "off"), applied unless %APPDATA%\SqlCompanion\ranking.json (or SQLCOMPANION_RANKING) turns it off.
+var rankingFile = Environment.GetEnvironmentVariable("SQLCOMPANION_RANKING");
+var ranking = new RankingSettings(
+    string.IsNullOrWhiteSpace(rankingFile) ? RankingSettings.DefaultPath : rankingFile,
+    message => Console.Error.WriteLine(message));
+var usageSetting = Environment.GetEnvironmentVariable("SQLCOMPANION_USAGE_HISTORY");
+var usage = string.Equals(usageSetting, "off", StringComparison.OrdinalIgnoreCase)
+    ? null
+    : new UsageHistory(
+        string.IsNullOrWhiteSpace(usageSetting) ? UsageHistory.DefaultPath : usageSetting,
+        () => ranking.UsageHistory,
+        message => Console.Error.WriteLine(message));
+
+var (rpc, server) = LanguageServerHost.Start(stdout, stdin, catalogueStore: store, snippets: snippets, relationships: relationships, aliases: aliases, usage: usage);
 using var serverLifetime = server;
 
 var finished = await Task.WhenAny(server.ExitCode, rpc.Completion).ConfigureAwait(false);

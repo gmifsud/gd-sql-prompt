@@ -1,9 +1,11 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
 using SqlCompanion.Engine;
+using SqlCompanion.Engine.Binding;
 using StreamJsonRpc;
 
 namespace SqlCompanion.Server.Lsp;
@@ -24,6 +26,7 @@ public sealed class LanguageServer : IDisposable
     private readonly ISignatureHelpService? signatures;
     private readonly IWildcardExpansionService? wildcards;
     private readonly IColumnPickerService? columns;
+    private readonly UsageHistory? usage;
     private readonly DocumentStore _documents = new();
     private readonly ConcurrentDictionary<string, int> _analysisGeneration = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _publishing = new(1, 1);
@@ -31,8 +34,9 @@ public sealed class LanguageServer : IDisposable
     private bool _shutdownRequested;
 
     public LanguageServer(ICompletionService completion, IFormattingService formatting, IDiagnosticService diagnostics, DocumentConnections? connections = null, ISignatureHelpService? signatures = null, IWildcardExpansionService? wildcards = null,
-        IColumnPickerService? columns = null)
+        IColumnPickerService? columns = null, UsageHistory? usage = null)
     {
+        this.usage = usage;
         this.signatures = signatures;
         this.columns = columns;
         this.wildcards = wildcards;
@@ -161,15 +165,28 @@ public sealed class LanguageServer : IDisposable
         var offset = new LineMap(snapshot.Text).GetOffset(ToLinePosition(parameters.Position));
         var result = await completion.GetCompletionsAsync(snapshot, offset, cancellationToken).ConfigureAwait(false);
 
+        // CMP-011: the items arrive in rank order; sortText keeps that order in clients that sort.
+        var width = result.Items.Length.ToString(CultureInfo.InvariantCulture).Length;
         return new LspCompletionList(
             result.IsIncomplete,
-            [.. result.Items.Select(i => new LspCompletionItem(
+            [.. result.Items.Select((i, index) => new LspCompletionItem(
                 i.Label,
                 ToLspKind(i.Kind),
                 i.Detail,
                 i.InsertText,
                 i.InsertText is null ? null : i.Kind == CompletionItemKind.Snippet || i.InsertTextIsSnippet ? 2 : 1,
-                i.Documentation))]);
+                i.Documentation,
+                index.ToString(CultureInfo.InvariantCulture).PadLeft(width, '0')))]);
+    }
+
+    /// <summary>CMP-011: the client inserted a completion item; noted in the local usage history (when it is kept).</summary>
+    [JsonRpcMethod("sqlwc/completionAccepted", UseSingleObjectParameterDeserialization = true)]
+    public void CompletionAccepted(CompletionAcceptedParams parameters)
+    {
+        if (usage is not null && parameters?.Label is { } label && FromLspKind(parameters.Kind) is { } kind)
+        {
+            usage.Record(kind, label);
+        }
     }
 
     /// <summary>CMP-005: the signature of the call around the caret; null outside a known call.</summary>
@@ -347,6 +364,22 @@ public sealed class LanguageServer : IDisposable
         var end = lines.GetPosition(span.End);
         return new LspRange(new LspPosition(start.Line, start.Character), new LspPosition(end.Line, end.Character));
     }
+
+    private static CompletionItemKind? FromLspKind(int kind) => kind switch
+    {
+        LspCompletionItemKind.Keyword => CompletionItemKind.Keyword,
+        LspCompletionItemKind.Variable => CompletionItemKind.Variable,
+        LspCompletionItemKind.Module => CompletionItemKind.Schema,
+        LspCompletionItemKind.Struct => CompletionItemKind.Table,
+        LspCompletionItemKind.Class => CompletionItemKind.View,
+        LspCompletionItemKind.Field => CompletionItemKind.Column,
+        LspCompletionItemKind.Function => CompletionItemKind.Function,
+        LspCompletionItemKind.Method => CompletionItemKind.Procedure,
+        LspCompletionItemKind.Snippet => CompletionItemKind.Snippet,
+        LspCompletionItemKind.Reference => CompletionItemKind.Join,
+        LspCompletionItemKind.Folder => CompletionItemKind.Database,
+        _ => null,
+    };
 
     private static int ToLspKind(CompletionItemKind kind) => kind switch
     {

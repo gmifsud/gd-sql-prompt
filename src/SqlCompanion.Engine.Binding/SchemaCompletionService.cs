@@ -94,7 +94,7 @@ public sealed class SchemaCompletionService(
 
         if (IsAfterUse(tree, position))
         {
-            items.AddRange(Databases(catalogue));
+            items.AddRange(Databases(catalogue).Select(d => d with { Relevance = CompletionRanking.Expected }));
         }
         else if (afterExec)
         {
@@ -104,8 +104,8 @@ public sealed class SchemaCompletionService(
         else if (context.Clause == CompletionClause.TableReference)
         {
             items.AddRange(Databases(catalogue));
-            items.AddRange(binder.CteNamesAt(position).Select(n => insertion.Alias(new CompletionItem(Quote(n), CompletionItemKind.Table, "common table expression"), null, n)));
-            items.AddRange(binder.TempTableNames().Select(n => insertion.Alias(new CompletionItem(n, CompletionItemKind.Table, "temp table"), null, n)));
+            items.AddRange(binder.CteNamesAt(position).Select(n => insertion.Alias(new CompletionItem(Quote(n), CompletionItemKind.Table, "common table expression") { Relevance = CompletionRanking.LocalName }, null, n)));
+            items.AddRange(binder.TempTableNames().Select(n => insertion.Alias(new CompletionItem(n, CompletionItemKind.Table, "temp table") { Relevance = CompletionRanking.LocalName }, null, n)));
             if (catalogue is not null)
             {
                 items.AddRange(catalogue.Schemas.Select(s => new CompletionItem(Quote(s), CompletionItemKind.Schema, "schema")));
@@ -114,10 +114,12 @@ public sealed class SchemaCompletionService(
         }
         else if (context.Clause is not (CompletionClause.None or CompletionClause.Values))
         {
+            // CMP-011: the caret's own query block before enclosing ones (a correlated subquery sees both).
             foreach (var source in binder.VisibleSources(context))
             {
-                items.Add(new CompletionItem(Quote(source.ExposedName), CompletionItemKind.Table, source.Descriptor));
-                items.AddRange((binder.ColumnsOf(source) ?? []).Select(c => Column(c, source.ExposedName)));
+                var outer = !context.Sources.Contains(source);
+                items.Add(new CompletionItem(Quote(source.ExposedName), CompletionItemKind.Table, source.Descriptor) { Relevance = CompletionRanking.SourceName });
+                items.AddRange((binder.ColumnsOf(source) ?? []).Select(c => Column(c, source.ExposedName, outer)));
             }
 
             // SELECT ▌ written before its FROM: offer the tables, so `Customer.` then lists that table's columns.
@@ -127,7 +129,12 @@ public sealed class SchemaCompletionService(
             }
         }
 
-        return new CompletionResult([.. items, .. baseline.Items], incomplete, stale);
+        // CMP-011: where a table or procedure is expected, a variable is a table variable or EXEC @rc =, rarely the aim.
+        var objectExpected = afterExec || context.Clause == CompletionClause.TableReference;
+        var keywordsAndVariables = objectExpected
+            ? baseline.Items.Select(i => i.Kind == CompletionItemKind.Variable ? i with { Relevance = CompletionRanking.VariableAsObject } : i)
+            : baseline.Items;
+        return new CompletionResult([.. items, .. keywordsAndVariables], incomplete, stale);
     }
 
     private static IEnumerable<CompletionItem> Databases(CatalogueSnapshot? catalogue) =>
@@ -253,10 +260,10 @@ public sealed class SchemaCompletionService(
             DbObjectKind.ScalarFunction or DbObjectKind.TableValuedFunction => CompletionItemKind.Function,
             _ => CompletionItemKind.Table,
         };
-        return new CompletionItem(label, kind, detail);
+        return new CompletionItem(label, kind, detail) { Relevance = qualified ? CompletionRanking.OtherSchemaObject : CompletionRanking.DefaultSchemaObject };
     }
 
-    private static CompletionItem Column(BoundColumn column, string source)
+    private static CompletionItem Column(BoundColumn column, string source, bool outer = false)
     {
         var nullability = column.IsNullable switch
         {
@@ -265,7 +272,10 @@ public sealed class SchemaCompletionService(
             null => string.Empty,
         };
         var type = column.DataType is null ? string.Empty : " " + column.DataType;
-        return new(Quote(column.Name), CompletionItemKind.Column, $"{source}.{column.Name}{type}{nullability}");
+        return new(Quote(column.Name), CompletionItemKind.Column, $"{source}.{column.Name}{type}{nullability}")
+        {
+            Relevance = outer ? CompletionRanking.OuterColumn : CompletionRanking.Column,
+        };
     }
 
     /// <summary>A query block with no <c>FROM</c> yet (table-valued functions are excluded: they need one).</summary>

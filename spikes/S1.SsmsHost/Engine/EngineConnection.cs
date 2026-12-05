@@ -42,8 +42,9 @@ public sealed class EngineDiagnostic
 /// <summary>A completion candidate from the engine.</summary>
 public sealed class EngineCompletionItem
 {
-    public EngineCompletionItem(string label, int kind, string? detail, string? insertText = null, bool isSnippet = false, string? documentation = null)
+    public EngineCompletionItem(string label, int kind, string? detail, string? insertText = null, bool isSnippet = false, string? documentation = null, string? sortText = null)
     {
+        SortText = sortText;
         Label = label;
         Kind = kind;
         Detail = detail;
@@ -60,6 +61,9 @@ public sealed class EngineCompletionItem
 
     /// <summary>Longer help, e.g. a snippet's preview.</summary>
     public string? Documentation { get; }
+
+    /// <summary>The item's place in the engine's ranking (CMP-011), compared ordinally; null from an engine without it.</summary>
+    public string? SortText { get; }
 
     public string Label { get; }
 
@@ -796,6 +800,25 @@ public sealed class EngineConnection : IDisposable
             accessTokenExpiry = connection?.AccessTokenExpiry,
         }));
 
+    /// <summary>
+    /// CMP-011: tells the engine the user inserted this item, for its local usage history. Fire-and-forget: never blocks
+    /// the commit, and dropped when the engine is down.
+    /// </summary>
+    public void NotifyCompletionAccepted(string uri, EngineCompletionItem item)
+    {
+        if (item is null)
+        {
+            return;
+        }
+
+        _ = Task.Run(() => SendAsync(rpc => rpc.NotifyWithParameterObjectAsync("sqlwc/completionAccepted", new
+        {
+            textDocument = new { uri },
+            label = item.Label,
+            kind = item.Kind,
+        })));
+    }
+
     /// <summary>The engine's catalogue state for <paramref name="uri"/>, as one line for diagnostics.</summary>
     public async Task<string> GetCatalogueStatusAsync(string uri, CancellationToken cancellationToken)
     {
@@ -914,7 +937,8 @@ public sealed class EngineConnection : IDisposable
                     i.Value<string>("detail"),
                     i.Value<string>("insertText"),
                     i.Value<int?>("insertTextFormat") == 2,
-                    i.Value<string>("documentation")))
+                    i.Value<string>("documentation"),
+                    i.Value<string>("sortText")))
                 .Where(i => i.Label.Length > 0)
                 .ToList();
             return items;
