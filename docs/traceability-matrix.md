@@ -11,6 +11,7 @@ Status values: `not-started` · `spike` · `in-progress` · `done` · `won't-do`
 | Join condition suggestion | SQL Prompt docs (current) | SSMS, VS | standard | CMP-008 | All | Scenario B | not-started | — |
 | Format with style | SQL Prompt docs (current) | SSMS, VS | standard | FMT-001, FMT-009 | All + CLI | Scenario C | in-progress | Document, range and CLI; 4 built-in profiles. DDL preserved, not reflowed; only reserved keywords cased ([design](formatter.md)) |
 | Unresolved object and column warnings | SQL Prompt docs (current) | SSMS, VS | standard | ANA-002 | All | [diagnostics](diagnostics.md) evidence | in-progress | Objects and `alias.column` only; unqualified columns not yet checked; silent where metadata is not exact ([design](diagnostics.md)) |
+| Snippets with fields | SQL Prompt docs (current) | SSMS, VS | standard | SNP-001–004 | All | [snippets](snippets.md) evidence | in-progress | 42 built-ins; custom snippets as JSON files (no manager UI yet); SSMS expansion via its own snippet engine, plain-insert fallback; no surround or context variables yet |
 | Find unused variables and parameters | SQL Prompt 8 docs | SSMS, VS | standard | ANA-004 | All | TBD | not-started | — |
 | Smart rename | SQL Prompt docs (current) | SSMS, VS | standard | REF-008 | Standalone, SSMS | Scenario D | not-started | Dynamic SQL references unresolvable |
 | SQL History | SQL Prompt docs (current) | SSMS only | standard | HIS-001–003 | Standalone, SSMS | TBD | not-started | — |

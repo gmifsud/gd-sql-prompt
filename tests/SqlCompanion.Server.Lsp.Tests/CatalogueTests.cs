@@ -61,6 +61,19 @@ public sealed class CatalogueTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Snippets_ReachTheClient_AsLspSnippetTemplates()
+    {
+        await OpenAsync("ss");
+
+        var items = (await CompleteAsync(0, 2)).Items;
+
+        var ssf = Assert.Single(items, i => i.Label == "ssf");
+        Assert.Equal((15 /* Snippet */, 2 /* snippet format */), (ssf.Kind, ssf.InsertTextFormat));
+        Assert.Equal("SELECT * FROM ${1:dbo.TableName}$0", ssf.InsertText);
+        Assert.All(items.Where(i => i.Kind != 15), i => Assert.Null(i.InsertText));
+    }
+
+    [Fact]
     public async Task EntraAuthentication_IsReportedAsUnsupported()
     {
         await OpenAsync("SELECT 1");

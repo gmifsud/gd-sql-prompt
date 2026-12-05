@@ -15,6 +15,7 @@
     <Project Path="src/SqlCompanion.Engine.Metadata/SqlCompanion.Engine.Metadata.csproj" />
     <Project Path="src/SqlCompanion.Metadata.Sqlite/SqlCompanion.Metadata.Sqlite.csproj" />
     <Project Path="src/SqlCompanion.Metadata.SqlServer/SqlCompanion.Metadata.SqlServer.csproj" />
+    <Project Path="src/SqlCompanion.Engine.Snippets/SqlCompanion.Engine.Snippets.csproj" />
     <Project Path="src/SqlCompanion.Engine.Syntax/SqlCompanion.Engine.Syntax.csproj" />
     <Project Path="src/SqlCompanion.Server.Lsp/SqlCompanion.Server.Lsp.csproj" />
   </Folder>

@@ -3,6 +3,7 @@ using Microsoft.VisualStudio.Threading;
 using SqlCompanion.Engine.Analysis;
 using SqlCompanion.Engine.Binding;
 using SqlCompanion.Engine.Formatting;
+using SqlCompanion.Engine.Snippets;
 using StreamJsonRpc;
 
 namespace SqlCompanion.Server.Lsp;
@@ -18,15 +19,17 @@ public static class LanguageServerHost
     /// <param name="receiving">Stream the server reads client messages from.</param>
     /// <param name="catalogueProvider">Null for SQL Server; tests pass a fake.</param>
     /// <param name="catalogueStore">Durable catalogue snapshots; null keeps them in memory (tests).</param>
+    /// <param name="snippets">Built-in and custom snippets; null for built-ins only (tests).</param>
     public static (JsonRpc Rpc, LanguageServer Server) Start(
         Stream sending,
         Stream receiving,
         SqlCompanion.Engine.Metadata.ICatalogueProvider? catalogueProvider = null,
-        SqlCompanion.Engine.Metadata.ICatalogueStore? catalogueStore = null)
+        SqlCompanion.Engine.Metadata.ICatalogueStore? catalogueStore = null,
+        SnippetLibrary? snippets = null)
     {
         var connections = new DocumentConnections(catalogueProvider, message => Console.Error.WriteLine(message), catalogueStore);
         var server = new LanguageServer(
-            new SchemaCompletionService(connections),
+            new SnippetCompletionService(new SchemaCompletionService(connections), snippets ?? new SnippetLibrary([])),
             new SqlFormattingService(StyleProfile.Default),
             new CompositeDiagnosticService(new SyntaxDiagnosticService(), new ResolutionDiagnosticService(connections)),
             connections);

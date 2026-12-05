@@ -1,3 +1,4 @@
+using SqlCompanion.Engine.Snippets;
 using SqlCompanion.Metadata.Sqlite;
 using SqlCompanion.Server.Lsp;
 
@@ -12,7 +13,13 @@ var store = string.Equals(storeSetting, "off", StringComparison.OrdinalIgnoreCas
     ? null
     : new SqliteCatalogueStore(string.IsNullOrWhiteSpace(storeSetting) ? SqliteCatalogueStore.DefaultPath : storeSetting, message => Console.Error.WriteLine(message));
 
-var (rpc, server) = LanguageServerHost.Start(stdout, stdin, catalogueStore: store);
+// Custom snippets: *.json files in %APPDATA%\SqlCompanion\snippets, or in the folder the variable names.
+var snippetDirectory = Environment.GetEnvironmentVariable("SQLCOMPANION_SNIPPETS");
+var snippets = new SnippetLibrary(
+    [string.IsNullOrWhiteSpace(snippetDirectory) ? SnippetLibrary.DefaultDirectory : snippetDirectory],
+    message => Console.Error.WriteLine(message));
+
+var (rpc, server) = LanguageServerHost.Start(stdout, stdin, catalogueStore: store, snippets: snippets);
 using var serverLifetime = server;
 
 var finished = await Task.WhenAny(server.ExitCode, rpc.Completion).ConfigureAwait(false);

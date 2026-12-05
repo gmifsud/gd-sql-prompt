@@ -133,6 +133,22 @@ public sealed class EngineConnectionTests : IDisposable
     }
 
     [Fact]
+    public async Task Completion_DeliversSnippetsWithTheirTemplate_AndOtherItemsWithout()
+    {
+        _text = "ss";
+        _engine.Open(Uri, Capture);
+        Next();
+
+        var items = await _engine.CompleteAsync(Uri, line: 0, character: 2, TestContext.Current.CancellationToken);
+
+        var ssf = Assert.Single(items, i => i.Label == "ssf");
+        Assert.True(ssf.IsSnippet);
+        Assert.Equal("SELECT * FROM ${1:dbo.TableName}$0", ssf.InsertText);
+        Assert.Contains("SELECT * FROM dbo.TableName", ssf.Documentation, StringComparison.Ordinal);
+        Assert.All(items.Where(i => i.Kind != 15), i => Assert.False(i.IsSnippet));
+    }
+
+    [Fact]
     public async Task Completion_InsideAStringLiteral_IsEmpty()
     {
         _text = "SELECT 'abc";

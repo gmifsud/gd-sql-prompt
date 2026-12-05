@@ -26,7 +26,13 @@ public enum CompletionItemKind
     Snippet,
 }
 
-public sealed record CompletionItem(string Label, CompletionItemKind Kind, string? Detail = null);
+/// <param name="Label">What is shown and filtered on.</param>
+/// <param name="Kind">The item's kind (icon and ranking).</param>
+/// <param name="Detail">One line beside the label.</param>
+/// <param name="InsertText">Text to insert instead of the label; for <see cref="CompletionItemKind.Snippet"/>, a template in
+/// the LSP snippet syntax.</param>
+/// <param name="Documentation">Longer help, e.g. a snippet's preview.</param>
+public sealed record CompletionItem(string Label, CompletionItemKind Kind, string? Detail = null, string? InsertText = null, string? Documentation = null);
 
 /// <param name="Items">Candidate completions.</param>
 /// <param name="IsIncomplete">True when the host should re-query as the user keeps typing.</param>

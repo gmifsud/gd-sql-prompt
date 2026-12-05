@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- SNP-001–004: snippet syntax, built-in and custom libraries, completion. SnippetSyntax.cs is also compiled into the
+       SSMS extension (.NET Framework 4.8), so it uses only APIs both runtimes have. -->
+  <ItemGroup>
+    <ProjectReference Include="..\SqlCompanion.Engine.Abstractions\SqlCompanion.Engine.Abstractions.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="BuiltInSnippets.json" LogicalName="SqlCompanion.BuiltInSnippets.json" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="SqlCompanion.Engine.Tests" />
+  </ItemGroup>
+</Project>

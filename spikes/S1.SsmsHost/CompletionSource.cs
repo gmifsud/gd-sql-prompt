@@ -14,6 +14,7 @@ using Microsoft.VisualStudio.Text;
 using Microsoft.VisualStudio.Text.Adornments;
 using Microsoft.VisualStudio.Text.Editor;
 using Microsoft.VisualStudio.Utilities;
+using SqlCompanion.Spikes.S1.Engine;
 
 namespace SqlCompanion.Spikes.S1;
 
@@ -45,6 +46,10 @@ internal sealed class CompletionSource : IAsyncCompletionSource
     private static readonly ImageElement ColumnIcon = new(new ImageId(KnownMonikers.Field.Guid, KnownMonikers.Field.Id), "Column");
     private static readonly ImageElement RoutineIcon = new(new ImageId(KnownMonikers.Method.Guid, KnownMonikers.Method.Id), "Routine");
     private static readonly ImageElement SchemaIcon = new(new ImageId(KnownMonikers.Namespace.Guid, KnownMonikers.Namespace.Id), "Schema");
+    private static readonly ImageElement SnippetIcon = new(new ImageId(KnownMonikers.Snippet.Guid, KnownMonikers.Snippet.Id), "Snippet");
+
+    /// <summary>The engine's item, kept on the editor's item for commit (snippet template) and description.</summary>
+    internal static readonly object EngineItemKey = typeof(EngineCompletionItem);
 
     public CompletionStartData InitializeCompletion(CompletionTrigger trigger, SnapshotPoint triggerLocation, CancellationToken token)
     {
@@ -94,23 +99,31 @@ internal sealed class CompletionSource : IAsyncCompletionSource
         CompletionStats.Record(stopwatch.Elapsed.TotalMilliseconds, items.Count);
 
         var completionItems = items
-            .Select(i => new CompletionItem(
-                displayText: i.Label,
-                source: this,
-                icon: IconFor(i.Kind),
-                filters: ImmutableArray<CompletionFilter>.Empty,
-                suffix: i.Detail ?? Suffix,
-                insertText: i.Label,
-                sortText: RankOf(i.Kind) + i.Label,
-                filterText: i.Label,
-                attributeIcons: ImmutableArray<ImageElement>.Empty))
+            .Select(i =>
+            {
+                var item = new CompletionItem(
+                    displayText: i.Label,
+                    source: this,
+                    icon: i.IsSnippet ? SnippetIcon : IconFor(i.Kind),
+                    filters: ImmutableArray<CompletionFilter>.Empty,
+                    suffix: i.Detail ?? Suffix,
+                    insertText: i.IsSnippet ? i.Label : i.InsertText ?? i.Label, // a snippet is expanded on commit, not inserted
+                    sortText: RankOf(i.Kind) + i.Label,
+                    filterText: i.Label,
+                    attributeIcons: ImmutableArray<ImageElement>.Empty);
+                item.Properties.AddProperty(EngineItemKey, i);
+                return item;
+            })
             .ToImmutableArray();
 
         return new CompletionContext(completionItems);
     }
 
     public Task<object> GetDescriptionAsync(IAsyncCompletionSession session, CompletionItem item, CancellationToken token) =>
-        Task.FromResult<object>($"{item.DisplayText} — from the SQL Companion engine");
+        Task.FromResult<object>(
+            item.Properties.TryGetProperty(EngineItemKey, out EngineCompletionItem engineItem) && engineItem.Documentation is { Length: > 0 } documentation
+                ? $"{engineItem.Detail}\n\n{documentation}\n\nTab or Enter expands it."
+                : $"{item.DisplayText} — from the SQL Companion engine");
 
     // LSP CompletionItemKind numbers from the engine (sqlwc-lsp LanguageServer.ToLspKind).
     private static ImageElement IconFor(int kind) => kind switch
@@ -121,17 +134,19 @@ internal sealed class CompletionSource : IAsyncCompletionSource
         22 => TableIcon,
         2 or 3 => RoutineIcon,
         9 => SchemaIcon,
+        15 => SnippetIcon,
         _ => KeywordIcon,
     };
 
-    /// <summary>Columns first, then variables, objects, schemas, keywords.</summary>
+    /// <summary>Columns first, then variables, objects, schemas, snippets, keywords.</summary>
     private static string RankOf(int kind) => kind switch
     {
         5 => "0",
         6 => "1",
         7 or 22 or 2 or 3 => "2",
         9 => "3",
-        _ => "4",
+        15 => "4",
+        _ => "5",
     };
 
     /// <summary>A dot after a name (<c>c.</c>, <c>dbo.</c>, <c>[sales].</c>) opens the list; after a number (<c>1.</c>) it does not.</summary>

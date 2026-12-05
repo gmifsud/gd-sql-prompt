@@ -42,12 +42,24 @@ public sealed class EngineDiagnostic
 /// <summary>A completion candidate from the engine.</summary>
 public sealed class EngineCompletionItem
 {
-    public EngineCompletionItem(string label, int kind, string? detail)
+    public EngineCompletionItem(string label, int kind, string? detail, string? insertText = null, bool isSnippet = false, string? documentation = null)
     {
         Label = label;
         Kind = kind;
         Detail = detail;
+        InsertText = insertText;
+        IsSnippet = isSnippet;
+        Documentation = documentation;
     }
+
+    /// <summary>Text to insert instead of the label; a template in the LSP snippet syntax when <see cref="IsSnippet"/>.</summary>
+    public string? InsertText { get; }
+
+    /// <summary>The item is a snippet (LSP <c>insertTextFormat</c> 2).</summary>
+    public bool IsSnippet { get; }
+
+    /// <summary>Longer help, e.g. a snippet's preview.</summary>
+    public string? Documentation { get; }
 
     public string Label { get; }
 
@@ -770,7 +782,13 @@ public sealed class EngineConnection : IDisposable
                 cancellationToken).ConfigureAwait(false);
 
             var items = (result?["items"] as JArray ?? new JArray())
-                .Select(i => new EngineCompletionItem(i.Value<string>("label") ?? string.Empty, i.Value<int?>("kind") ?? 0, i.Value<string>("detail")))
+                .Select(i => new EngineCompletionItem(
+                    i.Value<string>("label") ?? string.Empty,
+                    i.Value<int?>("kind") ?? 0,
+                    i.Value<string>("detail"),
+                    i.Value<string>("insertText"),
+                    i.Value<int?>("insertTextFormat") == 2,
+                    i.Value<string>("documentation")))
                 .Where(i => i.Label.Length > 0)
                 .ToList();
             return items;

@@ -1,0 +1,299 @@
+{
+  "$comment": "SQL Companion built-in snippets (SNP-001). Body syntax: see SnippetSyntax.cs. Keep shortcuts unique; SnippetLibraryTests checks every body against the parser and SQL Server.",
+  "snippets": [
+    {
+      "shortcut": "ssf",
+      "category": "Query",
+      "title": "SELECT * FROM",
+      "description": "Every column of a table.",
+      "body": "SELECT * FROM ${1:dbo.TableName}$0"
+    },
+    {
+      "shortcut": "st",
+      "category": "Query",
+      "title": "SELECT TOP rows",
+      "description": "The latest rows of a table.",
+      "body": "SELECT TOP (${1:100}) *\nFROM ${2:dbo.TableName}\nORDER BY ${3:Id} DESC;$0"
+    },
+    {
+      "shortcut": "scf",
+      "category": "Query",
+      "title": "Count rows",
+      "description": "Row count of a table.",
+      "body": "SELECT COUNT(*)\nFROM ${1:dbo.TableName};$0"
+    },
+    {
+      "shortcut": "sd",
+      "category": "Query",
+      "title": "SELECT DISTINCT",
+      "description": "Distinct values of a column.",
+      "body": "SELECT DISTINCT ${2:Column1}\nFROM ${1:dbo.TableName}\nORDER BY ${2:Column1};$0"
+    },
+    {
+      "shortcut": "ins",
+      "category": "Query",
+      "title": "INSERT … VALUES",
+      "description": "Insert a row.",
+      "body": "INSERT INTO ${1:dbo.TableName} (${2:Column1, Column2})\nVALUES (${3:Value1, Value2});$0"
+    },
+    {
+      "shortcut": "inss",
+      "category": "Query",
+      "title": "INSERT … SELECT",
+      "description": "Insert rows from a query; the column list is linked.",
+      "body": "INSERT INTO ${1:dbo.TargetTable} (${2:Column1, Column2})\nSELECT ${2:Column1, Column2}\nFROM ${3:dbo.SourceTable}\nWHERE ${4:1 = 1};$0"
+    },
+    {
+      "shortcut": "upd",
+      "category": "Query",
+      "title": "UPDATE",
+      "description": "Update rows that match a condition.",
+      "body": "UPDATE ${1:dbo.TableName}\nSET ${2:Column1} = ${3:Value1}\nWHERE ${4:Id = 0};$0"
+    },
+    {
+      "shortcut": "del",
+      "category": "Query",
+      "title": "DELETE",
+      "description": "Delete rows that match a condition.",
+      "body": "DELETE FROM ${1:dbo.TableName}\nWHERE ${2:Id = 0};$0"
+    },
+    {
+      "shortcut": "ij",
+      "category": "Query",
+      "title": "INNER JOIN",
+      "description": "Join a table on a key; the alias is linked.",
+      "body": "INNER JOIN ${1:dbo.TableName} AS ${2:t} ON ${2:t}.${3:Id} = $0"
+    },
+    {
+      "shortcut": "lj",
+      "category": "Query",
+      "title": "LEFT JOIN",
+      "description": "Outer-join a table on a key; the alias is linked.",
+      "body": "LEFT JOIN ${1:dbo.TableName} AS ${2:t} ON ${2:t}.${3:Id} = $0"
+    },
+    {
+      "shortcut": "cte",
+      "category": "Query",
+      "title": "Common table expression",
+      "description": "A named query; its name is linked.",
+      "body": "WITH ${1:cte} AS\n(\n    SELECT ${2:*}\n    FROM ${3:dbo.TableName}\n)\nSELECT *\nFROM ${1:cte};$0"
+    },
+    {
+      "shortcut": "ex",
+      "category": "Query",
+      "title": "EXISTS",
+      "description": "An existence test.",
+      "body": "EXISTS (SELECT 1 FROM ${1:dbo.TableName} WHERE ${2:1 = 1})$0"
+    },
+    {
+      "shortcut": "case",
+      "category": "Query",
+      "title": "CASE",
+      "description": "A simple CASE expression.",
+      "body": "CASE ${1:Column1}\n    WHEN ${2:1} THEN ${3:'one'}\n    ELSE ${4:'other'}\nEND$0"
+    },
+    {
+      "shortcut": "mrg",
+      "category": "Query",
+      "title": "MERGE",
+      "description": "Upsert a target from a source; keys and columns are linked.",
+      "body": "MERGE ${1:dbo.TargetTable} AS target\nUSING ${2:dbo.SourceTable} AS source\n    ON target.${3:Id} = source.${3:Id}\nWHEN MATCHED THEN\n    UPDATE SET target.${4:Column1} = source.${4:Column1}\nWHEN NOT MATCHED BY TARGET THEN\n    INSERT (${3:Id}, ${4:Column1}) VALUES (source.${3:Id}, source.${4:Column1})\nWHEN NOT MATCHED BY SOURCE THEN\n    DELETE;$0"
+    },
+    {
+      "shortcut": "pag",
+      "category": "Query",
+      "title": "Paging",
+      "description": "One page of rows with OFFSET / FETCH.",
+      "body": "SELECT ${3:*}\nFROM ${1:dbo.TableName}\nORDER BY ${2:Id}\nOFFSET ${4:0} ROWS FETCH NEXT ${5:50} ROWS ONLY;$0"
+    },
+    {
+      "shortcut": "rn",
+      "category": "Query",
+      "title": "ROW_NUMBER()",
+      "description": "Number rows within groups.",
+      "body": "ROW_NUMBER() OVER (PARTITION BY ${1:Column1} ORDER BY ${2:Column2})$0"
+    },
+    {
+      "shortcut": "dup",
+      "category": "Query",
+      "title": "Find duplicates",
+      "description": "Values that occur more than once.",
+      "body": "SELECT ${2:Column1}, COUNT(*) AS Occurrences\nFROM ${1:dbo.TableName}\nGROUP BY ${2:Column1}\nHAVING COUNT(*) > 1\nORDER BY Occurrences DESC;$0"
+    },
+    {
+      "shortcut": "ct",
+      "category": "Definition",
+      "title": "CREATE TABLE",
+      "description": "A table with an identity key and an audit column.",
+      "body": "CREATE TABLE ${1:dbo.TableName}\n(\n    ${2:Id} int IDENTITY(1, 1) NOT NULL CONSTRAINT PK_${3:TableName} PRIMARY KEY,\n    ${4:Name} nvarchar(${5:100}) NOT NULL,\n    CreatedAt datetime2(3) NOT NULL CONSTRAINT DF_${3:TableName}_CreatedAt DEFAULT (SYSUTCDATETIME())\n);$0"
+    },
+    {
+      "shortcut": "cp",
+      "category": "Definition",
+      "title": "CREATE OR ALTER PROCEDURE",
+      "description": "A procedure with SET NOCOUNT ON.",
+      "body": "CREATE OR ALTER PROCEDURE ${1:dbo.ProcedureName}\n    ${2:@Id int}\nAS\nBEGIN\n    SET NOCOUNT ON;\n\n    ${3:SELECT @Id AS Id;}$0\nEND;"
+    },
+    {
+      "shortcut": "cv",
+      "category": "Definition",
+      "title": "CREATE OR ALTER VIEW",
+      "description": "A view over a table.",
+      "body": "CREATE OR ALTER VIEW ${1:dbo.ViewName}\nAS\nSELECT ${2:*}\nFROM ${3:dbo.TableName};$0"
+    },
+    {
+      "shortcut": "cfn",
+      "category": "Definition",
+      "title": "CREATE OR ALTER FUNCTION (scalar)",
+      "description": "A scalar function.",
+      "body": "CREATE OR ALTER FUNCTION ${1:dbo.FunctionName} (${2:@Value int})\nRETURNS ${3:int}\nAS\nBEGIN\n    RETURN ${4:@Value};$0\nEND;"
+    },
+    {
+      "shortcut": "ctvf",
+      "category": "Definition",
+      "title": "CREATE OR ALTER FUNCTION (inline table)",
+      "description": "An inline table-valued function.",
+      "body": "CREATE OR ALTER FUNCTION ${1:dbo.FunctionName} (${2:@Id int})\nRETURNS TABLE\nAS\nRETURN\n(\n    SELECT ${3:*}\n    FROM ${4:dbo.TableName}\n    WHERE ${5:Id = @Id}\n);$0"
+    },
+    {
+      "shortcut": "ci",
+      "category": "Definition",
+      "title": "CREATE INDEX",
+      "description": "A nonclustered index with included columns.",
+      "body": "CREATE NONCLUSTERED INDEX ${1:IX_TableName_Column1}\n    ON ${2:dbo.TableName} (${3:Column1})\n    INCLUDE (${4:Column2});$0"
+    },
+    {
+      "shortcut": "atc",
+      "category": "Definition",
+      "title": "ALTER TABLE … ADD",
+      "description": "Add a nullable column.",
+      "body": "ALTER TABLE ${1:dbo.TableName}\n    ADD ${2:Column1} ${3:int} NULL;$0"
+    },
+    {
+      "shortcut": "dti",
+      "category": "Definition",
+      "title": "DROP TABLE IF EXISTS",
+      "description": "Drop a table if it exists.",
+      "body": "DROP TABLE IF EXISTS ${1:dbo.TableName};$0"
+    },
+    {
+      "shortcut": "bt",
+      "category": "Transaction and control",
+      "title": "Transaction with error handling",
+      "description": "BEGIN TRY, a transaction, ROLLBACK and rethrow on error.",
+      "body": "BEGIN TRY\n    BEGIN TRANSACTION;\n\n    ${1:UPDATE dbo.TableName SET Column1 = 1 WHERE Id = 0;}$0\n\n    COMMIT TRANSACTION;\nEND TRY\nBEGIN CATCH\n    IF @@TRANCOUNT > 0\n        ROLLBACK TRANSACTION;\n\n    THROW;\nEND CATCH;"
+    },
+    {
+      "shortcut": "tc",
+      "category": "Transaction and control",
+      "title": "TRY … CATCH",
+      "description": "Run statements and rethrow on error.",
+      "body": "BEGIN TRY\n    ${1:SELECT 1;}$0\nEND TRY\nBEGIN CATCH\n    THROW;\nEND CATCH;"
+    },
+    {
+      "shortcut": "wh",
+      "category": "Transaction and control",
+      "title": "WHILE loop",
+      "description": "A counted loop; the counter is linked.",
+      "body": "DECLARE @${1:i} int = ${2:0};\n\nWHILE @${1:i} < ${3:10}\nBEGIN\n    ${4:PRINT @${1:i};}$0\n    SET @${1:i} += 1;\nEND;"
+    },
+    {
+      "shortcut": "ife",
+      "category": "Transaction and control",
+      "title": "IF … ELSE",
+      "description": "A conditional block.",
+      "body": "IF ${1:EXISTS (SELECT 1 FROM dbo.TableName)}\nBEGIN\n    ${2:PRINT 'yes';}\nEND\nELSE\nBEGIN\n    ${3:PRINT 'no';}\nEND;$0"
+    },
+    {
+      "shortcut": "dec",
+      "category": "Transaction and control",
+      "title": "DECLARE",
+      "description": "A variable with a value.",
+      "body": "DECLARE @${1:Name} ${2:int} = ${3:0};$0"
+    },
+    {
+      "shortcut": "cur",
+      "category": "Transaction and control",
+      "title": "Cursor loop",
+      "description": "A local fast-forward cursor; names are linked.",
+      "body": "DECLARE @${1:Id} int;\n\nDECLARE ${2:item_cursor} CURSOR LOCAL FAST_FORWARD FOR\n    SELECT ${3:Id} FROM ${4:dbo.TableName};\n\nOPEN ${2:item_cursor};\nFETCH NEXT FROM ${2:item_cursor} INTO @${1:Id};\n\nWHILE @@FETCH_STATUS = 0\nBEGIN\n    ${5:PRINT @${1:Id};}$0\n    FETCH NEXT FROM ${2:item_cursor} INTO @${1:Id};\nEND;\n\nCLOSE ${2:item_cursor};\nDEALLOCATE ${2:item_cursor};"
+    },
+    {
+      "shortcut": "tt",
+      "category": "Transaction and control",
+      "title": "Temp table",
+      "description": "Drop and create a temp table.",
+      "body": "DROP TABLE IF EXISTS #${1:Temp};\n\nCREATE TABLE #${1:Temp}\n(\n    ${2:Id} int NOT NULL PRIMARY KEY\n);$0"
+    },
+    {
+      "shortcut": "tv",
+      "category": "Transaction and control",
+      "title": "Table variable",
+      "description": "Declare a table variable.",
+      "body": "DECLARE @${1:Items} TABLE\n(\n    ${2:Id} int NOT NULL PRIMARY KEY\n);$0"
+    },
+    {
+      "shortcut": "stio",
+      "category": "Transaction and control",
+      "title": "STATISTICS IO, TIME",
+      "description": "Measure the statements in between.",
+      "body": "SET STATISTICS IO, TIME ON;\n\n${1:SELECT 1;}$0\n\nSET STATISTICS IO, TIME OFF;"
+    },
+    {
+      "shortcut": "dmreq",
+      "category": "Diagnostics",
+      "title": "Running requests",
+      "description": "What is running now, slowest first (needs VIEW SERVER STATE).",
+      "body": "SELECT r.session_id, r.status, r.command, r.wait_type, r.wait_time, r.blocking_session_id,\n       r.cpu_time, r.total_elapsed_time, r.logical_reads, DB_NAME(r.database_id) AS database_name,\n       t.text AS sql_text\nFROM sys.dm_exec_requests AS r\nCROSS APPLY sys.dm_exec_sql_text(r.sql_handle) AS t\nWHERE r.session_id <> @@SPID\nORDER BY r.total_elapsed_time DESC;$0"
+    },
+    {
+      "shortcut": "dmblock",
+      "category": "Diagnostics",
+      "title": "Blocking",
+      "description": "Blocked sessions and who blocks them (needs VIEW SERVER STATE).",
+      "body": "SELECT w.session_id AS blocked_session, w.blocking_session_id AS blocking_session, w.wait_type, w.wait_duration_ms,\n       t.text AS blocked_sql\nFROM sys.dm_os_waiting_tasks AS w\nJOIN sys.dm_exec_requests AS r ON r.session_id = w.session_id\nCROSS APPLY sys.dm_exec_sql_text(r.sql_handle) AS t\nWHERE w.blocking_session_id IS NOT NULL\nORDER BY w.wait_duration_ms DESC;$0"
+    },
+    {
+      "shortcut": "dmwait",
+      "category": "Diagnostics",
+      "title": "Top waits",
+      "description": "Where the server spends its waiting time (needs VIEW SERVER STATE).",
+      "body": "SELECT TOP (${1:20}) wait_type, waiting_tasks_count, wait_time_ms, signal_wait_time_ms,\n       CAST(100.0 * wait_time_ms / NULLIF(SUM(wait_time_ms) OVER (), 0) AS decimal(5, 2)) AS percent_of_waits\nFROM sys.dm_os_wait_stats\nWHERE waiting_tasks_count > 0\n  AND wait_type NOT LIKE N'SLEEP%' AND wait_type NOT LIKE N'%QUEUE%' AND wait_type NOT LIKE N'XE%'\nORDER BY wait_time_ms DESC;$0"
+    },
+    {
+      "shortcut": "dmsize",
+      "category": "Diagnostics",
+      "title": "Table sizes",
+      "description": "Rows and reserved space per table in this database.",
+      "body": "SELECT s.name AS schema_name, o.name AS table_name,\n       SUM(CASE WHEN p.index_id IN (0, 1) THEN p.row_count ELSE 0 END) AS row_count,\n       SUM(p.reserved_page_count) * 8 / 1024.0 AS reserved_mb\nFROM sys.dm_db_partition_stats AS p\nJOIN sys.objects AS o ON o.object_id = p.object_id\nJOIN sys.schemas AS s ON s.schema_id = o.schema_id\nWHERE o.is_ms_shipped = 0\nGROUP BY s.name, o.name\nORDER BY reserved_mb DESC;$0"
+    },
+    {
+      "shortcut": "dmindex",
+      "category": "Diagnostics",
+      "title": "Index usage",
+      "description": "Reads and writes per index in this database since the last restart.",
+      "body": "SELECT OBJECT_SCHEMA_NAME(i.object_id) AS schema_name, OBJECT_NAME(i.object_id) AS table_name, i.name AS index_name,\n       u.user_seeks, u.user_scans, u.user_lookups, u.user_updates, u.last_user_seek, u.last_user_scan\nFROM sys.indexes AS i\nLEFT JOIN sys.dm_db_index_usage_stats AS u\n    ON u.object_id = i.object_id AND u.index_id = i.index_id AND u.database_id = DB_ID()\nWHERE OBJECTPROPERTY(i.object_id, 'IsUserTable') = 1\nORDER BY u.user_updates DESC;$0"
+    },
+    {
+      "shortcut": "dmmissing",
+      "category": "Diagnostics",
+      "title": "Missing indexes",
+      "description": "Indexes the optimiser asked for in this database, by estimated benefit.",
+      "body": "SELECT TOP (${1:20}) d.statement AS table_name, d.equality_columns, d.inequality_columns, d.included_columns,\n       s.user_seeks, s.avg_total_user_cost, s.avg_user_impact,\n       s.user_seeks * s.avg_total_user_cost * s.avg_user_impact / 100.0 AS estimated_benefit\nFROM sys.dm_db_missing_index_details AS d\nJOIN sys.dm_db_missing_index_groups AS g ON g.index_handle = d.index_handle\nJOIN sys.dm_db_missing_index_group_stats AS s ON s.group_handle = g.index_group_handle\nWHERE d.database_id = DB_ID()\nORDER BY estimated_benefit DESC;$0"
+    },
+    {
+      "shortcut": "dmcpu",
+      "category": "Diagnostics",
+      "title": "Top queries by CPU",
+      "description": "Cached statements by total CPU time (needs VIEW SERVER STATE).",
+      "body": "SELECT TOP (${1:20}) qs.execution_count, qs.total_worker_time / 1000 AS total_cpu_ms,\n       qs.total_worker_time / qs.execution_count / 1000 AS avg_cpu_ms, qs.total_logical_reads,\n       SUBSTRING(t.text, qs.statement_start_offset / 2 + 1,\n           (CASE qs.statement_end_offset WHEN -1 THEN DATALENGTH(t.text) ELSE qs.statement_end_offset END\n            - qs.statement_start_offset) / 2 + 1) AS statement_text\nFROM sys.dm_exec_query_stats AS qs\nCROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) AS t\nORDER BY qs.total_worker_time DESC;$0"
+    },
+    {
+      "shortcut": "dmlog",
+      "category": "Diagnostics",
+      "title": "Log space",
+      "description": "Transaction log size and use for this database.",
+      "body": "SELECT DB_NAME(database_id) AS database_name,\n       total_log_size_in_bytes / 1048576.0 AS log_size_mb,\n       used_log_space_in_bytes / 1048576.0 AS used_mb,\n       used_log_space_in_percent\nFROM sys.dm_db_log_space_usage;$0"
+    }
+  ]
+}

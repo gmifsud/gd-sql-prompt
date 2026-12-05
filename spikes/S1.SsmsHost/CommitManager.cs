@@ -4,7 +4,9 @@ using System.Threading;
 using Microsoft.VisualStudio.Language.Intellisense.AsyncCompletion;
 using Microsoft.VisualStudio.Language.Intellisense.AsyncCompletion.Data;
 using Microsoft.VisualStudio.Text;
+using Microsoft.VisualStudio.Editor;
 using Microsoft.VisualStudio.Text.Editor;
+using SqlCompanion.Spikes.S1.Engine;
 using Microsoft.VisualStudio.Utilities;
 
 namespace SqlCompanion.Spikes.S1;
@@ -20,11 +22,14 @@ namespace SqlCompanion.Spikes.S1;
 [Name("SqlCompanion.S1.CommitManager")]
 internal sealed class CommitManagerProvider : IAsyncCompletionCommitManagerProvider
 {
+    [Import]
+    internal IVsEditorAdaptersFactoryService Adapters { get; set; } = null!;
+
     public IAsyncCompletionCommitManager GetOrCreate(ITextView textView) =>
-        textView.Properties.GetOrCreateSingletonProperty(() => new CommitManager());
+        textView.Properties.GetOrCreateSingletonProperty(() => new CommitManager(Adapters));
 }
 
-internal sealed class CommitManager : IAsyncCompletionCommitManager
+internal sealed class CommitManager(IVsEditorAdaptersFactoryService adapters) : IAsyncCompletionCommitManager
 {
     // '@', '#', '_' and '$' are identifier characters in T-SQL and stay out. Tab and Enter are commands, not typed
     // characters: they always commit.
@@ -41,6 +46,17 @@ internal sealed class CommitManager : IAsyncCompletionCommitManager
 
     public CommitResult TryCommit(IAsyncCompletionSession session, ITextBuffer buffer, CompletionItem item, char typedChar, CancellationToken token)
     {
+        Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread(); // the editor commits on the UI thread
+        if (item.Source is CompletionSource && typedChar is '\0' or '\t' or '\n' or '\r'
+            && item.Properties.TryGetProperty(CompletionSource.EngineItemKey, out EngineCompletionItem engineItem)
+            && engineItem.IsSnippet && engineItem.InsertText is { } template)
+        {
+            // SNP-003: Tab, Enter or double-click on a snippet expands it in place of the typed shortcut.
+            var typed = session.ApplicableToSpan.GetSpan(buffer.CurrentSnapshot);
+            SnippetExpander.Expand(session.TextView, adapters, typed, engineItem.Label, engineItem.Detail ?? engineItem.Label, template);
+            return new CommitResult(isHandled: true, CommitBehavior.CancelCommit);
+        }
+
         if (item.Source is not CompletionSource || typedChar is '\0' or '\t' or '\n' or '\r')
         {
             return CommitResult.Unhandled; // Tab, Enter, double-click: the editor inserts the selected item

@@ -60,7 +60,20 @@ public sealed record CatalogueStatusParams(TextDocumentIdentifier TextDocument);
 /// <summary><c>sqlwc/catalogueStatus</c> result. <c>State</c>: no-connection, unsupported, loading, failed, refreshing or ready.</summary>
 public sealed record LspCatalogueStatus(string State, string? Server, string? Database, int Objects, string? Completeness, string? LoadedAt, string? Error);
 
-public sealed record LspCompletionItem(string Label, int Kind, string? Detail);
+/// <summary>An LSP completion item; the optional fields are omitted when null.</summary>
+/// <param name="Label">Shown and filtered on.</param>
+/// <param name="Kind">LSP <c>CompletionItemKind</c>.</param>
+/// <param name="Detail">One line beside the label.</param>
+/// <param name="InsertText">Text to insert instead of the label (a snippet template when the format is 2).</param>
+/// <param name="InsertTextFormat">1 plain text, 2 snippet (LSP).</param>
+/// <param name="Documentation">Longer help, e.g. a snippet's preview.</param>
+public sealed record LspCompletionItem(
+    string Label,
+    int Kind,
+    string? Detail,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? InsertText = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int? InsertTextFormat = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Documentation = null);
 
 public sealed record LspCompletionList(bool IsIncomplete, IReadOnlyList<LspCompletionItem> Items);
 

@@ -43,6 +43,8 @@
   <ItemGroup>
     <None Include="source.extension.vsixmanifest" SubType="Designer" />
     <VSCTCompile Include="SsmsHostPackage.vsct" ResourceName="Menus.ctmenu" />
+    <!-- SNP-004: the engine's snippet parser and .snippet writer, compiled here too (one implementation). -->
+    <Compile Include="..\..\src\SqlCompanion.Engine.Snippets\SnippetSyntax.cs" Link="Snippets\SnippetSyntax.cs" />
   </ItemGroup>
 
   <!--

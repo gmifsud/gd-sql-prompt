@@ -153,7 +153,13 @@ public sealed class LanguageServer : IDisposable
 
         return new LspCompletionList(
             result.IsIncomplete,
-            [.. result.Items.Select(i => new LspCompletionItem(i.Label, ToLspKind(i.Kind), i.Detail))]);
+            [.. result.Items.Select(i => new LspCompletionItem(
+                i.Label,
+                ToLspKind(i.Kind),
+                i.Detail,
+                i.InsertText,
+                i.InsertText is null ? null : i.Kind == CompletionItemKind.Snippet ? 2 : 1,
+                i.Documentation))]);
     }
 
     [JsonRpcMethod("textDocument/formatting", UseSingleObjectParameterDeserialization = true)]
