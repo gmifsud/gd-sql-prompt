@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Text;
 using SqlCompanion.Engine.Metadata;
 using SqlCompanion.Engine.Syntax;
 
@@ -19,7 +18,7 @@ namespace SqlCompanion.Engine.Binding;
 /// </summary>
 internal static class JoinSuggestions
 {
-    public static IEnumerable<CompletionItem> At(SyntaxTree tree, int position, CatalogueSnapshot catalogue, IReadOnlyList<DbForeignKey> configured)
+    public static IEnumerable<CompletionItem> At(SyntaxTree tree, int position, CatalogueSnapshot catalogue, IReadOnlyList<DbForeignKey> configured, AliasConventions? aliases = null)
     {
         if (Locate(tree, position) is not { } site || EnclosingScope(tree, site.Join) is not { } scope)
         {
@@ -51,7 +50,7 @@ internal static class JoinSuggestions
         if (site.Kind == SiteKind.AfterJoin)
         {
             var used = new HashSet<string>(sources.Select(s => s.ExposedName), StringComparer.OrdinalIgnoreCase);
-            return Targets(catalogue, relationships, earlier, used);
+            return Targets(catalogue, relationships, earlier, used, aliases ?? AliasConventions.Default);
         }
 
         var joined = sources.FirstOrDefault(s => s.Span == site.Source!.Span);
@@ -67,30 +66,11 @@ internal static class JoinSuggestions
             .Select(c => new CompletionItem(site.Kind == SiteKind.AfterSource ? "ON " + c.Text : c.Text, CompletionItemKind.Join, c.Relationship));
     }
 
-    /// <summary>CMP-007 basics: the capitals of a PascalCase name (<c>OrderLines</c> → <c>ol</c>), else its first letter.</summary>
-    internal static string Alias(string name, ISet<string> used)
-    {
-        var letters = new StringBuilder();
-        foreach (var (character, i) in name.Select((c, i) => (c, i)))
-        {
-            if (char.IsLetter(character) && (i == 0 || char.IsUpper(character) || name[i - 1] == '_'))
-            {
-                letters.Append(char.ToLowerInvariant(character));
-            }
-        }
-
-        var stem = letters.Length == 0 ? "t" : letters.ToString();
-        var alias = stem;
-        for (var n = 2; used.Contains(alias) || SyntaxFacts.ReservedKeywords.Contains(alias); n++)
-        {
-            alias = stem + n.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        }
-
-        return alias;
-    }
+    /// <summary>The default convention's alias (CMP-007): the initials of a name's words, numbered while taken.</summary>
+    internal static string Alias(string name, ISet<string> used) => AliasConventions.Default.Generate(null, name, used);
 
     private static IEnumerable<CompletionItem> Targets(
-        CatalogueSnapshot catalogue, List<DbForeignKey> relationships, List<(SourceBinding Source, DbObject Object, string Name)> earlier, HashSet<string> used)
+        CatalogueSnapshot catalogue, List<DbForeignKey> relationships, List<(SourceBinding Source, DbObject Object, string Name)> earlier, HashSet<string> used, AliasConventions aliases)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (_, existing, existingName) in earlier)
@@ -103,13 +83,13 @@ internal static class JoinSuggestions
                     continue;
                 }
 
-                var alias = Alias(target.Name, used);
+                var alias = aliases.Generate(target.Schema, target.Name, used);
                 foreach (var condition in Conditions([key], target, alias, existing, existingName))
                 {
                     var label = Display(catalogue, target);
                     if (seen.Add(label + "\u0001" + condition.Text))
                     {
-                        yield return new CompletionItem(label, CompletionItemKind.Join, $"ON {condition.Text}", $"{label} AS {alias} ON {condition.Text}", condition.Relationship);
+                        yield return new CompletionItem(label, CompletionItemKind.Join, $"ON {condition.Text}", $"{label} {aliases.Clause(alias)} ON {condition.Text}", condition.Relationship);
                     }
                 }
             }

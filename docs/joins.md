@@ -22,11 +22,10 @@ Suggestions use the join's own query block, not the caret's completion context: 
 line could start a new statement, so the context resolver has no scope there, but scenario B puts the caret exactly
 there.
 
-## Aliases (CMP-007 basics)
+## Aliases
 
-A generated alias is the capitals of a PascalCase name (`OrderLines` → `ol`) or the initials of a `snake_case` one,
-lower-cased, else the first letter; a number is appended while it collides with a name in the scope or a reserved word
-(`AuditSummary` → `as2`).
+The joined table's alias follows the [alias conventions](aliases.md) (CMP-007): by default the initials of its words
+(`OrderLines` → `ol`), numbered while it collides with a name in the scope or a reserved word (`AuditSummary` → `as2`).
 
 ## Configured relationships
 
@@ -60,4 +59,3 @@ objects are missing or whose column counts differ is ignored; a broken file is l
 
 - Name-based relationships (`Orders.CustomerId` ↔ `Customers.Id` without a key), as an opt-in.
 - Derived tables and CTEs as join partners (their columns are known to the binder; keys are not).
-- Configurable alias conventions (CMP-007).

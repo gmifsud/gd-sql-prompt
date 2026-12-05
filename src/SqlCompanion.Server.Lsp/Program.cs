@@ -26,7 +26,13 @@ var relationships = new RelationshipLibrary(
     string.IsNullOrWhiteSpace(relationshipFile) ? RelationshipLibrary.DefaultPath : relationshipFile,
     message => Console.Error.WriteLine(message));
 
-var (rpc, server) = LanguageServerHost.Start(stdout, stdin, catalogueStore: store, snippets: snippets, relationships: relationships);
+// Alias conventions (CMP-007): %APPDATA%\SqlCompanion\aliases.json, or the file the variable names.
+var aliasFile = Environment.GetEnvironmentVariable("SQLCOMPANION_ALIASES");
+var aliases = new AliasSettings(
+    string.IsNullOrWhiteSpace(aliasFile) ? AliasSettings.DefaultPath : aliasFile,
+    message => Console.Error.WriteLine(message));
+
+var (rpc, server) = LanguageServerHost.Start(stdout, stdin, catalogueStore: store, snippets: snippets, relationships: relationships, aliases: aliases);
 using var serverLifetime = server;
 
 var finished = await Task.WhenAny(server.ExitCode, rpc.Completion).ConfigureAwait(false);

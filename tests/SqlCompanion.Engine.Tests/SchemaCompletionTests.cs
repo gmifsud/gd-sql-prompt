@@ -59,6 +59,17 @@ public sealed class SchemaCompletionTests
         Assert.Equivalent(OrderColumns, labels, strict: true);
     }
 
+    [Theory]
+    [InlineData("SELECT * FROM dbo.Customer AS c\nSELECT | FROM sales.[Order] AS o")]
+    [InlineData("SELECT * FROM dbo.Customer AS c SELECT | FROM sales.[Order] AS o")]
+    public async Task APreviousStatementWithoutSemicolon_IsNotAnOuterScope(string marked)
+    {
+        var labels = await LabelsAsync(marked);
+
+        Assert.Contains("[Total Amount]", labels);
+        Assert.DoesNotContain("Name", labels); // dbo.Customer's column, from the statement before
+    }
+
     [Fact]
     public async Task AfterAliasDot_WithAPartialWord_StillOffersTheColumns()
     {

@@ -32,13 +32,16 @@ public interface ICatalogueSource
 /// <item>Where a table is expected (<c>FROM</c>, <c>JOIN</c>, DML targets): schemas, plus tables, views, table-valued
 /// functions and synonyms — one-part names for the default schema and <c>dbo</c>, two-part names elsewhere.</item>
 /// <item>After <c>EXEC</c>: procedures, each with its execution template when the name ends its line (CMP-006).</item>
+/// <item>After <c>FROM</c>, <c>JOIN</c>, <c>MERGE INTO</c> and <c>USING</c>: tables, views, synonyms, CTEs and temp tables are
+/// inserted with an alias by the <see cref="AliasConventions"/> when the name ends its line (CMP-007).</item>
 /// <item>Elsewhere in a query: the columns of every source in scope, and the source names themselves. In a select
 /// list written before its <c>FROM</c>: tables, views and synonyms too, so <c>Customer.</c> leads to its columns.</item>
 /// </list>
 /// Names that are not regular identifiers are bracketed (<c>[Order]</c>, <c>[Order Details]</c>). Derived tables and
 /// table variables have no catalogue columns yet (the scope-graph binder adds them).
 /// </remarks>
-public sealed class SchemaCompletionService(ICatalogueSource catalogues, RelationshipLibrary? relationships = null) : ICompletionService
+public sealed class SchemaCompletionService(
+    ICatalogueSource catalogues, RelationshipLibrary? relationships = null, Func<AliasConventions>? aliases = null) : ICompletionService
 {
     private readonly KeywordCompletionService _keywords = new();
 
@@ -60,7 +63,11 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues, Relatio
         var stale = catalogue is { IsVerified: false }; // from the local store, not yet confirmed by the server (CMP-014)
         var qualifier = QualifierBefore(tree, position);
         var afterExec = IsAfterExec(tree, position);
-        var templates = afterExec && ProcedureTemplate.Fits(document.Text, position); // CMP-006
+        var endsLine = NothingFollows(document.Text, position);
+        var conventions = aliases?.Invoke() ?? AliasConventions.Default;
+        var insertion = new Insertion(
+            Templates: afterExec && endsLine, // CMP-006
+            Aliases: endsLine && conventions.Enabled && IsAliasSite(tree, position) ? new AliasSite(conventions, UsedNames(binder, context, position)) : null); // CMP-007
         if (qualifier is not null)
         {
             var other = OtherDatabase(catalogue, qualifier, binder, context, position) is { } database
@@ -71,18 +78,18 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues, Relatio
                 Func<DbObject, bool> filter = afterExec ? o => o.Kind == DbObjectKind.Procedure
                     : context.Clause == CompletionClause.TableReference ? IsRowSource
                     : _ => true;
-                var remote = InOtherDatabase(other.Catalogue, qualifier, filter, templates);
+                var remote = InOtherDatabase(other.Catalogue, qualifier, filter, insertion);
                 return new CompletionResult(remote, IsIncomplete: other.Catalogue is not { Completeness: CatalogueCompleteness.Complete }, stale);
             }
 
-            return new CompletionResult(Qualified(catalogue, binder, context, qualifier, position, templates), incomplete, stale);
+            return new CompletionResult(Qualified(catalogue, binder, context, qualifier, position, insertion), incomplete, stale);
         }
 
         var items = new List<CompletionItem>();
         if (catalogue is not null)
         {
             // CMP-008: join conditions where a join is being written; alternatives, never a silent choice.
-            items.AddRange(JoinSuggestions.At(tree, position, catalogue, relationships?.For(catalogue) ?? []));
+            items.AddRange(JoinSuggestions.At(tree, position, catalogue, relationships?.For(catalogue) ?? [], conventions));
         }
 
         if (IsAfterUse(tree, position))
@@ -91,18 +98,18 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues, Relatio
         }
         else if (afterExec)
         {
-            items.AddRange(catalogue is null ? [] : Objects(catalogue, o => o.Kind == DbObjectKind.Procedure, templates));
+            items.AddRange(catalogue is null ? [] : Objects(catalogue, o => o.Kind == DbObjectKind.Procedure, insertion));
             items.AddRange(Databases(catalogue));
         }
         else if (context.Clause == CompletionClause.TableReference)
         {
             items.AddRange(Databases(catalogue));
-            items.AddRange(binder.CteNamesAt(position).Select(n => new CompletionItem(Quote(n), CompletionItemKind.Table, "common table expression")));
-            items.AddRange(binder.TempTableNames().Select(n => new CompletionItem(n, CompletionItemKind.Table, "temp table")));
+            items.AddRange(binder.CteNamesAt(position).Select(n => insertion.Alias(new CompletionItem(Quote(n), CompletionItemKind.Table, "common table expression"), null, n)));
+            items.AddRange(binder.TempTableNames().Select(n => insertion.Alias(new CompletionItem(n, CompletionItemKind.Table, "temp table"), null, n)));
             if (catalogue is not null)
             {
                 items.AddRange(catalogue.Schemas.Select(s => new CompletionItem(Quote(s), CompletionItemKind.Schema, "schema")));
-                items.AddRange(Objects(catalogue, IsRowSource));
+                items.AddRange(Objects(catalogue, IsRowSource, insertion));
             }
         }
         else if (context.Clause is not (CompletionClause.None or CompletionClause.Values))
@@ -155,7 +162,7 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues, Relatio
     }
 
     /// <summary><c>Db.▌</c>: that database's schemas; <c>Db.schema.▌</c>: its objects that fit the position.</summary>
-    private static ImmutableArray<CompletionItem> InOtherDatabase(CatalogueSnapshot? other, IReadOnlyList<string> qualifier, Func<DbObject, bool> filter, bool templates)
+    private static ImmutableArray<CompletionItem> InOtherDatabase(CatalogueSnapshot? other, IReadOnlyList<string> qualifier, Func<DbObject, bool> filter, Insertion insertion)
     {
         if (other is null)
         {
@@ -169,7 +176,7 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues, Relatio
 
         return [.. other.Objects
             .Where(o => string.Equals(o.Schema, qualifier[1], StringComparison.OrdinalIgnoreCase) && filter(o))
-            .Select(o => Object(o, qualified: false, templates && IsComplete(other)))];
+            .Select(o => insertion.Apply(Object(o, qualified: false), o, other))];
     }
 
     /// <summary>The database a three-part descriptor (<c>name:db.schema.t</c>) names, when it is not the connected one.</summary>
@@ -185,7 +192,7 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues, Relatio
     }
 
     private static ImmutableArray<CompletionItem> Qualified(
-        CatalogueSnapshot? catalogue, ScopeBinder binder, CompletionContext context, IReadOnlyList<string> qualifier, int position, bool templates)
+        CatalogueSnapshot? catalogue, ScopeBinder binder, CompletionContext context, IReadOnlyList<string> qualifier, int position, Insertion insertion)
     {
         var last = qualifier[^1];
         if (qualifier.Count == 1)
@@ -207,7 +214,7 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues, Relatio
                 Func<DbObject, bool> filter = tablePosition ? IsRowSource : _ => true;
                 return [.. catalogue.Objects
                     .Where(o => string.Equals(o.Schema, schema, StringComparison.OrdinalIgnoreCase) && filter(o))
-                    .Select(o => Object(o, qualified: false, templates && IsComplete(catalogue)))];
+                    .Select(o => insertion.Apply(Object(o, qualified: false), o, catalogue))];
             }
         }
 
@@ -221,7 +228,7 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues, Relatio
         return named is null ? [] : [.. named.Columns.Select(c => Column(new BoundColumn(c.Name, c.DataType, c.IsNullable), named.Name))];
     }
 
-    private static IEnumerable<CompletionItem> Objects(CatalogueSnapshot catalogue, Func<DbObject, bool> filter, bool templates = false)
+    private static IEnumerable<CompletionItem> Objects(CatalogueSnapshot catalogue, Func<DbObject, bool> filter, Insertion? insertion = null)
     {
         var unqualified = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "dbo" };
         if (catalogue.DefaultSchema is { } defaultSchema)
@@ -229,15 +236,13 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues, Relatio
             unqualified.Add(defaultSchema);
         }
 
-        templates &= IsComplete(catalogue);
-        return catalogue.Objects.Where(filter).Select(o => Object(o, qualified: !unqualified.Contains(o.Schema), templates));
+        return catalogue.Objects.Where(filter).Select(o => Object(o, qualified: !unqualified.Contains(o.Schema)) is var item && insertion is not null ? insertion.Apply(item, o, catalogue) : item);
     }
 
     /// <summary>Parameters are read with columns: an objects-only snapshot cannot tell "none" from "not yet".</summary>
     private static bool IsComplete(CatalogueSnapshot catalogue) => catalogue.Completeness == CatalogueCompleteness.Complete;
 
-    // template: after EXEC with the name last on its line, a procedure gets its execution template (CMP-006).
-    private static CompletionItem Object(DbObject item, bool qualified, bool template = false)
+    private static CompletionItem Object(DbObject item, bool qualified)
     {
         var label = qualified ? $"{Quote(item.Schema)}.{Quote(item.Name)}" : Quote(item.Name);
         var detail = $"{item.Schema}.{item.Name} ({Describe(item.Kind)})";
@@ -248,8 +253,7 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues, Relatio
             DbObjectKind.ScalarFunction or DbObjectKind.TableValuedFunction => CompletionItemKind.Function,
             _ => CompletionItemKind.Table,
         };
-        var completion = new CompletionItem(label, kind, detail);
-        return template && item.Kind == DbObjectKind.Procedure ? ProcedureTemplate.Apply(completion, item) : completion;
+        return new CompletionItem(label, kind, detail);
     }
 
     private static CompletionItem Column(BoundColumn column, string source)
@@ -339,6 +343,64 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues, Relatio
     private static bool IsName(SyntaxToken token) =>
         token.Kind is SyntaxKind.IdentifierToken or SyntaxKind.QuotedIdentifierToken or SyntaxKind.KeywordToken;
 
+    /// <summary>
+    /// Where the inserted name may carry an alias: after <c>JOIN</c>, <c>USING</c>, <c>MERGE INTO</c>, and <c>FROM</c>
+    /// except <c>DELETE FROM</c> (whose target takes none). <c>INSERT INTO</c> and <c>UPDATE</c> targets never do.
+    /// </summary>
+    private static bool IsAliasSite(SyntaxTree tree, int position)
+    {
+        var tokens = tree.Lex.Tokens;
+        var index = KeywordBeforeName(tokens, position);
+        if (index < 0)
+        {
+            return false;
+        }
+
+        var after = (string word) => index > 0 && IsWord(tokens[index - 1], word);
+        return IsWord(tokens[index], "JOIN", "USING")
+            || (IsWord(tokens[index], "FROM") && !after("DELETE"))
+            || (IsWord(tokens[index], "INTO") && after("MERGE"));
+    }
+
+    /// <summary>The names a new alias must not take: the sources in scope (outer blocks too), not the one being typed.</summary>
+    private static HashSet<string> UsedNames(ScopeBinder binder, CompletionContext context, int position) =>
+        new(binder.VisibleSources(context).Where(s => !(position >= s.Span.Start && position <= s.Span.End)).Select(s => s.ExposedName),
+            StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The inserted name is the last thing on its line: a template or an alias is added only then, never duplicating
+    /// what follows (<c>EXEC Get▌ @Id = 1</c>, <c>FROM Cust▌omers c</c>).
+    /// </summary>
+    private static bool NothingFollows(string text, int position)
+    {
+        for (var i = position; i < text.Length && text[i] is not ('\n' or '\r'); i++)
+        {
+            if (!char.IsWhiteSpace(text[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>The index of the token before the name being written (its partial word and qualifier skipped); -1 if none.</summary>
+    private static int KeywordBeforeName(ImmutableArray<SyntaxToken> tokens, int position)
+    {
+        var index = TokenSearch.CountBefore(tokens, position) - 1;
+        if (index >= 0 && IsName(tokens[index]) && tokens[index].Span.End == position && !IsWord(tokens[index], "EXEC", "EXECUTE", "FROM", "JOIN", "USING", "INTO"))
+        {
+            index--; // the partial word itself
+        }
+
+        while (index >= 1 && tokens[index].Kind == SyntaxKind.DotToken && IsName(tokens[index - 1]) && !IsWord(tokens[index - 1], "EXEC", "EXECUTE"))
+        {
+            index -= 2; // the qualifier
+        }
+
+        return index;
+    }
+
     private static bool IsAfterUse(SyntaxTree tree, int position)
     {
         var tokens = tree.Lex.Tokens;
@@ -355,17 +417,7 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues, Relatio
     private static bool IsAfterExec(SyntaxTree tree, int position)
     {
         var tokens = tree.Lex.Tokens;
-        var index = TokenSearch.CountBefore(tokens, position) - 1;
-        if (index >= 0 && IsName(tokens[index]) && tokens[index].Span.End == position && !IsWord(tokens[index], "EXEC", "EXECUTE"))
-        {
-            index--; // the partial word itself
-        }
-
-        while (index >= 1 && tokens[index].Kind == SyntaxKind.DotToken && IsName(tokens[index - 1]) && !IsWord(tokens[index - 1], "EXEC", "EXECUTE"))
-        {
-            index -= 2; // the qualifier
-        }
-
+        var index = KeywordBeforeName(tokens, position);
         return index >= 0 && IsWord(tokens[index], "EXEC", "EXECUTE");
     }
 
@@ -380,5 +432,25 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues, Relatio
             && name.All(c => char.IsLetterOrDigit(c) || c is '_' or '@' or '#' or '$')
             && !SyntaxFacts.IsReservedKeyword(name);
         return regular ? name : "[" + name.Replace("]", "]]", StringComparison.Ordinal) + "]";
+    }
+
+    /// <summary>What a chosen name brings with it at this position: a procedure's template, or a row source's alias.</summary>
+    private sealed record Insertion(bool Templates, AliasSite? Aliases)
+    {
+        public CompletionItem Apply(CompletionItem item, DbObject target, CatalogueSnapshot owner) => target.Kind switch
+        {
+            // Parameters are read with columns: an objects-only snapshot cannot tell "none" from "not yet".
+            DbObjectKind.Procedure when Templates && IsComplete(owner) => ProcedureTemplate.Apply(item, target),
+            DbObjectKind.Table or DbObjectKind.View or DbObjectKind.Synonym => Alias(item, target.Schema, target.Name),
+            _ => item, // a table-valued function's alias follows its arguments
+        };
+
+        public CompletionItem Alias(CompletionItem item, string? schema, string name) => Aliases?.Apply(item, schema, name) ?? item;
+    }
+
+    private sealed class AliasSite(AliasConventions conventions, HashSet<string> used)
+    {
+        public CompletionItem Apply(CompletionItem item, string? schema, string name) =>
+            conventions.IsExcluded(schema, name) ? item : item with { InsertText = $"{item.Label} {conventions.Clause(conventions.Generate(schema, name, used))}" };
     }
 }

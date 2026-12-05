@@ -21,17 +21,19 @@ public static class LanguageServerHost
     /// <param name="catalogueStore">Durable catalogue snapshots; null keeps them in memory (tests).</param>
     /// <param name="snippets">Built-in and custom snippets; null for built-ins only (tests).</param>
     /// <param name="relationships">Configured join relationships (CMP-008); null for foreign keys only (tests).</param>
+    /// <param name="aliases">Alias conventions (CMP-007); null for the defaults (tests).</param>
     public static (JsonRpc Rpc, LanguageServer Server) Start(
         Stream sending,
         Stream receiving,
         SqlCompanion.Engine.Metadata.ICatalogueProvider? catalogueProvider = null,
         SqlCompanion.Engine.Metadata.ICatalogueStore? catalogueStore = null,
         SnippetLibrary? snippets = null,
-        RelationshipLibrary? relationships = null)
+        RelationshipLibrary? relationships = null,
+        AliasSettings? aliases = null)
     {
         var connections = new DocumentConnections(catalogueProvider, message => Console.Error.WriteLine(message), catalogueStore);
         var server = new LanguageServer(
-            new SnippetCompletionService(new SchemaCompletionService(connections, relationships), snippets ?? new SnippetLibrary([])),
+            new SnippetCompletionService(new SchemaCompletionService(connections, relationships, aliases is null ? null : () => aliases.Current), snippets ?? new SnippetLibrary([])),
             new SqlFormattingService(StyleProfile.Default),
             new CompositeDiagnosticService(new SyntaxDiagnosticService(), new ResolutionDiagnosticService(connections)),
             connections,

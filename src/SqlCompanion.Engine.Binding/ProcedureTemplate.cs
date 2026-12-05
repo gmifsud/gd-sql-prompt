@@ -50,24 +50,6 @@ public static class ProcedureTemplate
         return item with { InsertText = template.ToString(), Documentation = preview.ToString(), InsertTextIsSnippet = true };
     }
 
-    /// <summary>
-    /// A template fits where the procedure name is the last thing on its line: a call that already has arguments, or
-    /// a name being corrected mid-line, gets the name alone.
-    /// </summary>
-    public static bool Fits(string text, int position)
-    {
-        ArgumentNullException.ThrowIfNull(text);
-        for (var i = position; i < text.Length && text[i] is not ('\n' or '\r'); i++)
-        {
-            if (!char.IsWhiteSpace(text[i]))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     /// <summary>The snippet syntax's escapes (SNP-004): <c>\$</c>, <c>\}</c>, <c>\\</c>.</summary>
     private static string Escape(string text) =>
         text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("$", "\\$", StringComparison.Ordinal).Replace("}", "\\}", StringComparison.Ordinal);

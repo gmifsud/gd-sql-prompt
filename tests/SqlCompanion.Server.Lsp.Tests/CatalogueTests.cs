@@ -39,6 +39,8 @@ public sealed class CatalogueTests : IAsyncDisposable
 
         var tables = await CompleteAsync(line: 1, character: 14);
         Assert.Contains(tables.Items, i => i.Label == "Customer" && i.Kind == 22 /* Struct */);
+        var customer = Assert.Single(tables.Items, i => i.Label == "Customer");
+        Assert.Equal(("Customer AS c", 1 /* plain text */), (customer.InsertText, customer.InsertTextFormat)); // CMP-007
 
         var columns = await CompleteAsync(line: 0, character: 9);
         Assert.Equal(["Id", "Name"], columns.Items.Select(i => i.Label).Order(StringComparer.Ordinal));

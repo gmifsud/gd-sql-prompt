@@ -587,11 +587,21 @@ public sealed class ScopeBinder
         }
     }
 
+    /// <summary>
+    /// The nodes enclosing <paramref name="node"/>, innermost first. Descends by containment of the whole span, not of
+    /// its start: two statements without a semicolon meet at one offset, and a start-based descent entered the earlier
+    /// one, making its query block an "outer scope" of the next.
+    /// </summary>
     private IEnumerable<SyntaxNode> Ancestors(SyntaxNode node)
     {
-        var path = PathTo(node.Span.Start);
-        var index = path.FindIndex(n => ReferenceEquals(n, node));
-        for (var i = (index < 0 ? path.Count : index) - 1; i >= 0; i--)
+        var path = new List<SyntaxNode>();
+        for (var current = _tree.Root; current is not null && !ReferenceEquals(current, node);
+             current = current.ChildNodes().FirstOrDefault(c => c.FullSpan.Start <= node.Span.Start && node.Span.End <= c.FullSpan.End))
+        {
+            path.Add(current);
+        }
+
+        for (var i = path.Count - 1; i >= 0; i--)
         {
             yield return path[i];
         }
