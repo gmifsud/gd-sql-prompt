@@ -648,6 +648,33 @@ public sealed class ScopeBinder
 
 internal static class SyntaxNavigation
 {
+    /// <summary>
+    /// The name <paramref name="source"/> is referred to by, as written and unbracketed: its alias, else the last part
+    /// of its table name; <see cref="SourceBinding.ExposedName"/> (lower-cased) only when neither is written. Found by
+    /// descent to the source's span, not a scan of the tree, so per-source calls stay cheap on large scripts.
+    /// </summary>
+    public static string WrittenName(this SourceBinding source, SyntaxTree tree)
+    {
+        var node = tree.Root;
+        while (node.Span != source.Span || node.Kind is not (SyntaxKind.NamedTableSource or SyntaxKind.DerivedTableSource))
+        {
+            var next = node.ChildNodes().FirstOrDefault(c => c.Span.Start <= source.Span.Start && source.Span.End <= c.Span.End);
+            if (next is null)
+            {
+                return source.ExposedName;
+            }
+
+            node = next;
+        }
+
+        static SyntaxToken? LastName(SyntaxNode? parent) =>
+            parent?.ChildTokens().LastOrDefault(t => t.Kind is SyntaxKind.IdentifierToken or SyntaxKind.QuotedIdentifierToken);
+
+        var name = LastName(node.ChildNodes().LastOrDefault(n => n.Kind == SyntaxKind.Alias))
+            ?? LastName(node.ChildNodes().FirstOrDefault(n => n.Kind == SyntaxKind.MultipartName));
+        return name is null ? source.ExposedName : ScopeBinder.Display(name.Text);
+    }
+
     /// <summary>The parent of <paramref name="node"/> (the CST has no parent pointers; found by descent).</summary>
     public static SyntaxNode? Parent(this SyntaxNode node, SyntaxTree tree)
     {

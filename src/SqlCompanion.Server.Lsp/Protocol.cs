@@ -107,6 +107,15 @@ public sealed record LspSignatureHelp(IReadOnlyList<LspSignatureInformation> Sig
 
 public sealed record LspCompletionList(bool IsIncomplete, IReadOnlyList<LspCompletionItem> Items);
 
+/// <summary>A column the picker offers (<c>sqlwc/pickColumns</c>, CMP-009).</summary>
+public sealed record LspPickableColumn(string Source, string Name, string? Type, bool? Nullable, string InsertText);
+
+/// <summary>
+/// The columns at a position, in insertion order, and the range a pick replaces; <c>problem</c> (no object names) when
+/// there are none.
+/// </summary>
+public sealed record LspColumnPick(IReadOnlyList<LspPickableColumn> Columns, LspRange Range, string? Problem);
+
 public sealed record LspDiagnostic(LspRange Range, int Severity, string Code, string Source, string Message);
 
 public sealed record PublishDiagnosticsParams(string Uri, int? Version, IReadOnlyList<LspDiagnostic> Diagnostics);

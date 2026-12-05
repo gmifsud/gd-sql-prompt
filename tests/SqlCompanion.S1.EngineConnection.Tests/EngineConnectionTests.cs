@@ -193,6 +193,28 @@ public sealed class EngineConnectionTests : IDisposable
     }
 
     [Fact]
+    public async Task PickColumns_SendsTheSnapshot_AndReturnsColumnsAndTheRangeAsOffsets()
+    {
+        _text = "SELECT 1;";
+        _engine.Open(Uri, Capture);
+        Next();
+
+        const string Text = "CREATE TABLE #t (A int NOT NULL, [B b] varchar(5));\r\nSELECT x. FROM #t AS x;\r\nSELECT * FROM ";
+        var tag = new object();
+        var caret = Text.IndexOf("x. ", StringComparison.Ordinal) + 2;
+        var pick = await _engine.PickColumnsAsync(Uri, new DocumentText(Text, tag), caret, TestContext.Current.CancellationToken);
+        var none = await _engine.PickColumnsAsync(Uri, new DocumentText(Text, tag), Text.Length, TestContext.Current.CancellationToken);
+
+        Assert.Same(tag, pick.Tag);
+        Assert.Null(pick.Problem);
+        Assert.Equal(["x.A", "x.[B b]"], pick.Columns.Select(c => c.InsertText));
+        Assert.Equal(("x", "A", "int", (bool?)false), (pick.Columns[0].Source, pick.Columns[0].Name, pick.Columns[0].Type, pick.Columns[0].Nullable));
+        Assert.Equal("x.", Text.Substring(pick.Start, pick.Length));
+        Assert.Empty(none.Columns);
+        Assert.Equal("columns do not go here", none.Problem);
+    }
+
+    [Fact]
     public async Task Completion_InsideAStringLiteral_IsEmpty()
     {
         _text = "SELECT 'abc";

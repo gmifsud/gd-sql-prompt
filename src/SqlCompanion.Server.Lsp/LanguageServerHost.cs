@@ -38,7 +38,8 @@ public static class LanguageServerHost
             new CompositeDiagnosticService(new SyntaxDiagnosticService(), new ResolutionDiagnosticService(connections)),
             connections,
             new SignatureHelpService(connections),
-            new WildcardExpansionService(connections));
+            new WildcardExpansionService(connections),
+            new ColumnPickerService(connections));
 
         var rpc = new JsonRpc(new HeaderDelimitedMessageHandler(sending, receiving, CreateFormatter()))
         {

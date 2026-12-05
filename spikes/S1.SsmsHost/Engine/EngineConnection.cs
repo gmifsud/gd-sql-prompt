@@ -220,6 +220,53 @@ public sealed class EngineQueryConnection : IEquatable<EngineQueryConnection>
 }
 
 /// <summary>A replacement of <see cref="Length"/> characters at <see cref="Start"/>, in the text that was formatted.</summary>
+/// <summary>A column the picker offers (CMP-009).</summary>
+public sealed class EngineColumn
+{
+    public EngineColumn(string source, string name, string? type, bool? nullable, string insertText)
+    {
+        Source = source;
+        Name = name;
+        Type = type;
+        Nullable = nullable;
+        InsertText = insertText;
+    }
+
+    public string Source { get; }
+
+    public string Name { get; }
+
+    public string? Type { get; }
+
+    public bool? Nullable { get; }
+
+    public string InsertText { get; }
+}
+
+/// <summary>The columns at the caret, in insertion order, and the snapshot range a pick replaces.</summary>
+public sealed class EngineColumnPick
+{
+    public EngineColumnPick(object? tag, IReadOnlyList<EngineColumn> columns, int start, int length, string? problem)
+    {
+        Tag = tag;
+        Columns = columns;
+        Start = start;
+        Length = length;
+        Problem = problem;
+    }
+
+    public object? Tag { get; }
+
+    public IReadOnlyList<EngineColumn> Columns { get; }
+
+    public int Start { get; }
+
+    public int Length { get; }
+
+    /// <summary>Why there are no columns (no object names), or a connection failure.</summary>
+    public string? Problem { get; }
+}
+
 public sealed class EngineTextEdit
 {
     public EngineTextEdit(int start, int length, string newText)
@@ -950,6 +997,70 @@ public sealed class EngineConnection : IDisposable
         catch (Exception exception) when (exception is ConnectionLostException or ObjectDisposedException or RemoteInvocationException or System.IO.IOException)
         {
             return new EngineWildcardResult(text.Tag, Array.Empty<EngineTextEdit>(), null, false, "the engine connection failed: " + exception.GetType().Name);
+        }
+    }
+
+    /// <summary>
+    /// CMP-009: the columns a pick can insert at <paramref name="offset"/> in <paramref name="text"/> — the exact editor
+    /// snapshot, sent first as for <see cref="ExpandWildcardsAsync"/> — and the range a pick replaces, as offsets into it.
+    /// </summary>
+    public async Task<EngineColumnPick> PickColumnsAsync(string uri, DocumentText text, int offset, CancellationToken cancellationToken)
+    {
+        OpenDocument? document;
+        JsonRpc? rpc;
+        Task ready;
+        lock (_gate)
+        {
+            _documents.TryGetValue(uri, out document);
+            (rpc, ready) = (_rpc, _ready);
+        }
+
+        if (document is null || rpc is null)
+        {
+            return new EngineColumnPick(text.Tag, Array.Empty<EngineColumn>(), offset, 0, "the engine is not running or the document is not tracked");
+        }
+
+        try
+        {
+            document.Debounce?.Change(Timeout.Infinite, Timeout.Infinite);
+            await SendChangeAsync(document, text).ConfigureAwait(false);
+            await ready.ConfigureAwait(false);
+
+            var lineStarts = LineStarts(text.Text);
+            var result = await rpc.InvokeWithParameterObjectAsync<JToken>(
+                "sqlwc/pickColumns",
+                new { textDocument = new { uri }, position = Position(lineStarts, offset) },
+                cancellationToken).ConfigureAwait(false);
+            if (result is not JObject pick)
+            {
+                return new EngineColumnPick(text.Tag, Array.Empty<EngineColumn>(), offset, 0, "the engine does not know this document");
+            }
+
+            var from = Offset(lineStarts, text.Text.Length, pick["range"]?["start"]);
+            var to = Offset(lineStarts, text.Text.Length, pick["range"]?["end"]);
+            if (from < 0 || to < from)
+            {
+                return new EngineColumnPick(text.Tag, Array.Empty<EngineColumn>(), offset, 0, "the engine returned a range outside the document");
+            }
+
+            var columns = (pick["columns"] as JArray ?? new JArray())
+                .Select(c => new EngineColumn(
+                    c.Value<string>("source") ?? string.Empty,
+                    c.Value<string>("name") ?? string.Empty,
+                    c.Value<string>("type"),
+                    c.Value<bool?>("nullable"),
+                    c.Value<string>("insertText") ?? string.Empty))
+                .Where(c => c.InsertText.Length > 0)
+                .ToList();
+            return new EngineColumnPick(text.Tag, columns, from, to - from, pick.Value<string>("problem"));
+        }
+        catch (OperationCanceledException)
+        {
+            return new EngineColumnPick(text.Tag, Array.Empty<EngineColumn>(), offset, 0, "timed out or cancelled");
+        }
+        catch (Exception exception) when (exception is ConnectionLostException or ObjectDisposedException or RemoteInvocationException or System.IO.IOException)
+        {
+            return new EngineColumnPick(text.Tag, Array.Empty<EngineColumn>(), offset, 0, "the engine connection failed: " + exception.GetType().Name);
         }
     }
 

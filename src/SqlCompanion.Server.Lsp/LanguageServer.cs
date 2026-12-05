@@ -23,15 +23,18 @@ public sealed class LanguageServer : IDisposable
     private readonly DocumentConnections? connections;
     private readonly ISignatureHelpService? signatures;
     private readonly IWildcardExpansionService? wildcards;
+    private readonly IColumnPickerService? columns;
     private readonly DocumentStore _documents = new();
     private readonly ConcurrentDictionary<string, int> _analysisGeneration = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _publishing = new(1, 1);
     private readonly TaskCompletionSource<int> _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _shutdownRequested;
 
-    public LanguageServer(ICompletionService completion, IFormattingService formatting, IDiagnosticService diagnostics, DocumentConnections? connections = null, ISignatureHelpService? signatures = null, IWildcardExpansionService? wildcards = null)
+    public LanguageServer(ICompletionService completion, IFormattingService formatting, IDiagnosticService diagnostics, DocumentConnections? connections = null, ISignatureHelpService? signatures = null, IWildcardExpansionService? wildcards = null,
+        IColumnPickerService? columns = null)
     {
         this.signatures = signatures;
+        this.columns = columns;
         this.wildcards = wildcards;
         this.completion = completion;
         this.formatting = formatting;
@@ -191,6 +194,26 @@ public sealed class LanguageServer : IDisposable
                 [.. s.Parameters.Select(p => new LspParameterInformation([p.Start, p.Start + p.Length], p.Documentation))]))],
             help.ActiveSignature,
             help.ActiveParameter);
+    }
+
+    /// <summary>
+    /// CMP-009: the columns a pick can insert at the caret, in insertion order, for the document as last synchronised.
+    /// </summary>
+    [JsonRpcMethod("sqlwc/pickColumns", UseSingleObjectParameterDeserialization = true)]
+    public async Task<LspColumnPick?> PickColumnsAsync(CompletionParams parameters, CancellationToken cancellationToken)
+    {
+        if (columns is null || !_documents.TryGet(parameters.TextDocument.Uri, out var snapshot))
+        {
+            return null;
+        }
+
+        var lines = new LineMap(snapshot.Text);
+        var offset = lines.GetOffset(ToLinePosition(parameters.Position));
+        var pick = await columns.GetColumnsAsync(snapshot, offset, cancellationToken).ConfigureAwait(false);
+        return new LspColumnPick(
+            [.. pick.Columns.Select(c => new LspPickableColumn(c.Source, c.Name, c.DataType, c.IsNullable, c.InsertText))],
+            ToLspRange(lines, pick.Replace),
+            pick.Problem);
     }
 
     /// <summary>

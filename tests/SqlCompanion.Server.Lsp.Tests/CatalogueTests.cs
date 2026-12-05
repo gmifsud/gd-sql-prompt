@@ -102,6 +102,22 @@ public sealed class CatalogueTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task PickColumns_ReturnsTheColumnsInOrder_AndTheRangeToReplace()
+    {
+        await OpenAsync("SELECT c.Na FROM dbo.Customer AS c JOIN dbo.Orders AS o ON o.CustomerId = c.Id");
+        await SetConnectionAsync("windows");
+        await WaitForStateAsync("ready");
+
+        var pick = await _client.InvokeWithParameterObjectAsync<LspColumnPick>(
+            "sqlwc/pickColumns", new { textDocument = new { uri = Uri }, position = new { line = 0, character = 11 } }, Ct);
+
+        Assert.Null(pick.Problem);
+        Assert.Equal(["c.Id", "c.Name"], pick.Columns.Select(c => c.InsertText));
+        Assert.Equal(("c", "nvarchar(100)", (bool?)false), (pick.Columns[1].Source, pick.Columns[1].Type, pick.Columns[1].Nullable));
+        Assert.Equal((0, 7, 0, 11), (pick.Range.Start.Line, pick.Range.Start.Character, pick.Range.End.Line, pick.Range.End.Character)); // "c.Na"
+    }
+
+    [Fact]
     public async Task EntraAuthentication_IsReportedAsUnsupported()
     {
         await OpenAsync("SELECT 1");

@@ -88,6 +88,26 @@ public interface IWildcardExpansionService
     ValueTask<WildcardExpansion> ExpandAsync(DocumentSnapshot document, TextSpan range, CancellationToken cancellationToken);
 }
 
+/// <summary>A column the picker offers (CMP-009).</summary>
+/// <param name="Source">The name its source is referred to by (alias, table name, CTE) — shown, not inserted.</param>
+/// <param name="Name">The column's name as declared.</param>
+/// <param name="DataType">Display type (<c>nvarchar(50)</c>); null when unknown.</param>
+/// <param name="IsNullable">Null when unknown.</param>
+/// <param name="InsertText">What choosing it inserts: the column, qualified when the position has several sources.</param>
+public sealed record PickableColumn(string Source, string Name, string? DataType, bool? IsNullable, string InsertText);
+
+/// <summary>
+/// The columns available at a position, in a fixed order — sources as written (outer query blocks last), each source's
+/// columns in their own order — and the text a pick replaces (the word, and qualifier, being typed).
+/// <paramref name="Problem"/> says, without object names, why there are none.
+/// </summary>
+public sealed record ColumnPick(ImmutableArray<PickableColumn> Columns, TextSpan Replace, string? Problem);
+
+public interface IColumnPickerService
+{
+    ValueTask<ColumnPick> GetColumnsAsync(DocumentSnapshot document, int position, CancellationToken cancellationToken);
+}
+
 /// <summary>One parameter of a signature: where its text is in the signature's label.</summary>
 public sealed record SignatureParameter(int Start, int Length, string? Documentation);
 

@@ -43,7 +43,7 @@ public sealed class WildcardExpansionService(ICatalogueSource catalogues) : IWil
         {
             cancellationToken.ThrowIfCancellationRequested();
             found++;
-            var (names, why) = Expand(binder, wildcard, document.Text);
+            var (names, why) = Expand(tree, binder, wildcard, document.Text);
             if (names is null)
             {
                 problem ??= why == UnknownColumns && catalogue is { IsVerified: false } ? Unverified : why;
@@ -57,7 +57,7 @@ public sealed class WildcardExpansionService(ICatalogueSource catalogues) : IWil
         return ValueTask.FromResult(new WildcardExpansion(edits.ToImmutable(), found, columns, problem));
     }
 
-    private static (List<string>? Names, string? Problem) Expand(ScopeBinder binder, Wildcard wildcard, string text)
+    private static (List<string>? Names, string? Problem) Expand(SyntaxTree tree, ScopeBinder binder, Wildcard wildcard, string text)
     {
         var sources = CompletionContextResolver.ScopeSources(wildcard.Query);
         if (wildcard.Qualifier is { } qualifier)
@@ -93,7 +93,7 @@ public sealed class WildcardExpansionService(ICatalogueSource catalogues) : IWil
                 return (null, UnknownColumns);
             }
 
-            var prefix = sources.Length > 1 ? SchemaCompletionService.Quote(source.ExposedName) + "." : string.Empty;
+            var prefix = sources.Length > 1 ? SchemaCompletionService.Quote(source.WrittenName(tree)) + "." : string.Empty;
             names.AddRange(sourceColumns.Select(c => prefix + SchemaCompletionService.Quote(c.Name)));
         }
 

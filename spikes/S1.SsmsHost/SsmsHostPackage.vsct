@@ -29,6 +29,12 @@
           <ButtonText>SQL Companion: Expand wildcards</ButtonText>
         </Strings>
       </Button>
+      <Button guid="guidSsmsHostCmdSet" id="PickColumnsCommand" priority="0x0104" type="Button">
+        <Parent guid="guidSHLMainMenu" id="IDG_VS_TOOLS_EXT_TOOLS" />
+        <Strings>
+          <ButtonText>SQL Companion: Pick columns</ButtonText>
+        </Strings>
+      </Button>
     </Buttons>
   </Commands>
 
@@ -45,6 +51,7 @@
       <IDSymbol name="CompletionModeCommand" value="0x0101" />
       <IDSymbol name="FormatSqlCommand" value="0x0102" />
       <IDSymbol name="ExpandWildcardsCommand" value="0x0103" />
+      <IDSymbol name="PickColumnsCommand" value="0x0104" />
     </GuidSymbol>
     <!-- GUID_TextEditorFactory: the "Text Editor" scope in Tools > Options > Keyboard. -->
     <GuidSymbol name="guidTextEditor" value="{8B382828-6202-11D1-8870-0000F87579D2}" />

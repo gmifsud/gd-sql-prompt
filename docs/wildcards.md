@@ -23,6 +23,7 @@ JOIN dbo.Customers AS c ON …                   o.[Order Date], c.Name
 ```
 
 - `*` over one source gives bare names; over several, each column is qualified with its source's alias or table name
+  as written (`Customers.Id`, not `customers.Id`)
   (`[@v].X` for an unaliased table variable). `alias.*` keeps the qualifier as written (`dbo.Orders.Id`).
 - Names are bracketed when needed (`[Order Date]`, `[Select]`, `[a]]b]`).
 - One column per line, aligned under the wildcard (tabs kept), with the document's line ending. Format the query

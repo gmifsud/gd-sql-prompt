@@ -33,6 +33,19 @@ public sealed class WildcardExpansionTests
     }
 
     [Fact]
+    public async Task Qualifiers_AreTheNamesAsWritten_NotLowerCased()
+    {
+        var (text, result) = await ExpandAsync(
+            "WITH Recent AS (SELECT Id FROM dbo.Orders) SELECT *| FROM dbo.Customers JOIN Recent ON Recent.Id = Customers.Id JOIN dbo.Orders AS [O 1] ON [O 1].Id = Recent.Id");
+
+        var indent = "\n" + new string(' ', "WITH Recent AS (SELECT Id FROM dbo.Orders) SELECT ".Length);
+        Assert.StartsWith(
+            "WITH Recent AS (SELECT Id FROM dbo.Orders) SELECT Customers.Id," + indent + "Customers.Name," + indent + "Recent.Id," + indent + "[O 1].Id,",
+            Apply(text, result),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ScriptSources_DerivedTablesCtesTempTablesAndTableVariables()
     {
         var (text, result) = await ExpandAsync(
