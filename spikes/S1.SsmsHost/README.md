@@ -6,6 +6,7 @@ Prototype for the [S1 protocol](../../docs/spikes/S1-ssms-host.md). **Not for pr
 |---|---|---|
 | 1 | 0.1.0 | Loads into SSMS 22 (SSMS 21 dropped by ADR-0005), logs host facts and editor content types, adds **Tools → SQL Companion: S1 diagnostics** |
 | 2 | 0.2.0 | Runs the engine (`sqlwc-lsp`, .NET 10) **out of process** and shows its diagnostics as squiggles in query windows; restarts it if it dies |
+| 16 | 0.16.0 | **Join suggestions** (CMP-008): after a joined table, `ON` with each foreign-key condition; after `ON`, the conditions; after `JOIN`, related tables with alias and condition. Configured relationships in `%APPDATA%\SqlCompanion\relationships.json` |
 | 15 | 0.15.0 | **Snippets** (SNP-001–004): type a shortcut such as `ssf`, `bt`, `cp` or `dmwait` and press Tab: SSMS's own snippet engine expands it with editable, linked fields (plain insertion if SSMS refuses). Custom snippets in `%APPDATA%\SqlCompanion\snippets\*.json`. *S1 diagnostics* shows the last expansion's outcome |
 | 14 | 0.14.0 | **Entra ID** (S5): schema completion and warnings for Entra-connected windows, using the window's renewable token (read off the UI thread, re-sent when renewed; never logged or stored). *S1 diagnostics* lists the token holder's members and expiry, never the token |
 | 13 | 0.13.0 | **Unqualified column warnings** (`SQLC0203`): a bare column name no table in scope has, when every table's columns are known exactly |

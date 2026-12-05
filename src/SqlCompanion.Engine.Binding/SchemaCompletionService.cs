@@ -28,7 +28,7 @@ public interface ICatalogueSource
 /// Names that are not regular identifiers are bracketed (<c>[Order]</c>, <c>[Order Details]</c>). Derived tables and
 /// table variables have no catalogue columns yet (the scope-graph binder adds them).
 /// </remarks>
-public sealed class SchemaCompletionService(ICatalogueSource catalogues) : ICompletionService
+public sealed class SchemaCompletionService(ICatalogueSource catalogues, RelationshipLibrary? relationships = null) : ICompletionService
 {
     private readonly KeywordCompletionService _keywords = new();
 
@@ -55,6 +55,12 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues) : IComp
         }
 
         var items = new List<CompletionItem>();
+        if (catalogue is not null)
+        {
+            // CMP-008: join conditions where a join is being written; alternatives, never a silent choice.
+            items.AddRange(JoinSuggestions.At(tree, position, catalogue, relationships?.For(catalogue) ?? []));
+        }
+
         if (IsAfterExec(tree, position))
         {
             items.AddRange(catalogue is null ? [] : Objects(catalogue, o => o.Kind == DbObjectKind.Procedure));

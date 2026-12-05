@@ -35,7 +35,7 @@ public sealed class CatalogueTests : IAsyncDisposable
         await SetConnectionAsync("windows");
 
         var status = await WaitForStateAsync("ready");
-        Assert.Equal((".\\SQL2025", "Shop", 1, "Complete"), (status.Server, status.Database, status.Objects, status.Completeness));
+        Assert.Equal((".\\SQL2025", "Shop", 2, "Complete"), (status.Server, status.Database, status.Objects, status.Completeness));
 
         var tables = await CompleteAsync(line: 1, character: 14);
         Assert.Contains(tables.Items, i => i.Label == "Customer" && i.Kind == 22 /* Struct */);
@@ -71,6 +71,19 @@ public sealed class CatalogueTests : IAsyncDisposable
         Assert.Equal((15 /* Snippet */, 2 /* snippet format */), (ssf.Kind, ssf.InsertTextFormat));
         Assert.Equal("SELECT * FROM ${1:dbo.TableName}$0", ssf.InsertText);
         Assert.All(items.Where(i => i.Kind != 15), i => Assert.Null(i.InsertText));
+    }
+
+    [Fact]
+    public async Task JoinSuggestions_ReachTheClient_WithTheirClause()
+    {
+        await OpenAsync("SELECT * FROM dbo.Customer AS c JOIN ");
+        await SetConnectionAsync("windows");
+        await WaitForStateAsync("ready");
+
+        var joins = (await CompleteAsync(0, 37)).Items.Where(i => i.Kind == 18 /* Reference: join */).ToList();
+
+        var orders = Assert.Single(joins);
+        Assert.Equal(("Orders", "Orders AS o ON o.CustomerId = c.Id", 1), (orders.Label, orders.InsertText, orders.InsertTextFormat));
     }
 
     [Fact]
@@ -225,8 +238,11 @@ public sealed class CatalogueTests : IAsyncDisposable
             await Task.Yield();
             yield return new CatalogueSnapshot(
                 connection, "t1", DateTimeOffset.UnixEpoch, CatalogueCompleteness.Complete, false, "dbo", ["dbo"],
-                [new DbObject(1, "dbo", "Customer", DbObjectKind.Table) { Columns = [new DbColumn("Id", "int", false, 1), new DbColumn("Name", "nvarchar(100)", false, 2)] }],
-                [],
+                [
+                    new DbObject(1, "dbo", "Customer", DbObjectKind.Table) { Columns = [new DbColumn("Id", "int", false, 1), new DbColumn("Name", "nvarchar(100)", false, 2)] },
+                    new DbObject(2, "dbo", "Orders", DbObjectKind.Table) { Columns = [new DbColumn("Id", "int", false, 1), new DbColumn("CustomerId", "int", false, 2)] },
+                ],
+                [new DbForeignKey("FK_Orders_Customer", 2, 1, ["CustomerId"], ["Id"])],
                 []);
         }
     }

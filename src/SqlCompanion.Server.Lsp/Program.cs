@@ -1,3 +1,4 @@
+using SqlCompanion.Engine.Binding;
 using SqlCompanion.Engine.Snippets;
 using SqlCompanion.Metadata.Sqlite;
 using SqlCompanion.Server.Lsp;
@@ -19,7 +20,13 @@ var snippets = new SnippetLibrary(
     [string.IsNullOrWhiteSpace(snippetDirectory) ? SnippetLibrary.DefaultDirectory : snippetDirectory],
     message => Console.Error.WriteLine(message));
 
-var (rpc, server) = LanguageServerHost.Start(stdout, stdin, catalogueStore: store, snippets: snippets);
+// Configured join relationships (CMP-008): %APPDATA%\SqlCompanion\relationships.json, or the file the variable names.
+var relationshipFile = Environment.GetEnvironmentVariable("SQLCOMPANION_RELATIONSHIPS");
+var relationships = new RelationshipLibrary(
+    string.IsNullOrWhiteSpace(relationshipFile) ? RelationshipLibrary.DefaultPath : relationshipFile,
+    message => Console.Error.WriteLine(message));
+
+var (rpc, server) = LanguageServerHost.Start(stdout, stdin, catalogueStore: store, snippets: snippets, relationships: relationships);
 using var serverLifetime = server;
 
 var finished = await Task.WhenAny(server.ExitCode, rpc.Completion).ConfigureAwait(false);

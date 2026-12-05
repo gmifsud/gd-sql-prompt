@@ -91,6 +91,7 @@ internal static class LspCompletionItemKind
     public const int Module = 9;
     public const int Keyword = 14;
     public const int Snippet = 15;
+    public const int Reference = 18;
     public const int Struct = 22;
     public const int Method = 2;
 }

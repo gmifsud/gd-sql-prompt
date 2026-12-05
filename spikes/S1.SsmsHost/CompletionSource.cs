@@ -47,6 +47,7 @@ internal sealed class CompletionSource : IAsyncCompletionSource
     private static readonly ImageElement RoutineIcon = new(new ImageId(KnownMonikers.Method.Guid, KnownMonikers.Method.Id), "Routine");
     private static readonly ImageElement SchemaIcon = new(new ImageId(KnownMonikers.Namespace.Guid, KnownMonikers.Namespace.Id), "Schema");
     private static readonly ImageElement SnippetIcon = new(new ImageId(KnownMonikers.Snippet.Guid, KnownMonikers.Snippet.Id), "Snippet");
+    private static readonly ImageElement JoinIcon = new(new ImageId(KnownMonikers.Link.Guid, KnownMonikers.Link.Id), "Join");
 
     /// <summary>The engine's item, kept on the editor's item for commit (snippet template) and description.</summary>
     internal static readonly object EngineItemKey = typeof(EngineCompletionItem);
@@ -135,12 +136,14 @@ internal sealed class CompletionSource : IAsyncCompletionSource
         2 or 3 => RoutineIcon,
         9 => SchemaIcon,
         15 => SnippetIcon,
+        18 => JoinIcon,
         _ => KeywordIcon,
     };
 
-    /// <summary>Columns first, then variables, objects, schemas, snippets, keywords.</summary>
+    /// <summary>Join suggestions (only where a join is being written) first, then columns, variables, objects, schemas, snippets, keywords.</summary>
     private static string RankOf(int kind) => kind switch
     {
+        18 => "!",
         5 => "0",
         6 => "1",
         7 or 22 or 2 or 3 => "2",

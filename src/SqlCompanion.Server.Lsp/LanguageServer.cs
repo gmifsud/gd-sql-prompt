@@ -262,6 +262,7 @@ public sealed class LanguageServer : IDisposable
         CompletionItemKind.Function => LspCompletionItemKind.Function,
         CompletionItemKind.Procedure => LspCompletionItemKind.Method,
         CompletionItemKind.Snippet => LspCompletionItemKind.Snippet,
+        CompletionItemKind.Join => LspCompletionItemKind.Reference,
         _ => LspCompletionItemKind.Keyword,
     };
 }

@@ -24,6 +24,9 @@ public enum CompletionItemKind
     Function,
     Procedure,
     Snippet,
+
+    /// <summary>A join condition or a joined table with its condition (CMP-008).</summary>
+    Join,
 }
 
 /// <param name="Label">What is shown and filtered on.</param>
