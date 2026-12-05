@@ -75,6 +75,18 @@ public sealed record LspCompletionItem(
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int? InsertTextFormat = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Documentation = null);
 
+/// <summary>LSP <c>ParameterInformation</c>: <c>label</c> is the [start, end) offsets of the parameter in the signature's label.</summary>
+public sealed record LspParameterInformation(
+    IReadOnlyList<int> Label,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Documentation);
+
+public sealed record LspSignatureInformation(
+    string Label,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Documentation,
+    IReadOnlyList<LspParameterInformation> Parameters);
+
+public sealed record LspSignatureHelp(IReadOnlyList<LspSignatureInformation> Signatures, int ActiveSignature, int ActiveParameter);
+
 public sealed record LspCompletionList(bool IsIncomplete, IReadOnlyList<LspCompletionItem> Items);
 
 public sealed record LspDiagnostic(LspRange Range, int Severity, string Code, string Source, string Message);

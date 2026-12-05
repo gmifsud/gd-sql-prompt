@@ -1,0 +1,2681 @@
+{
+ "$comment": "Built-in T-SQL function signatures (CMP-005). Descriptions are SQL Companion's own. Optional arguments are separate overloads; 'separators' lists keywords that separate arguments instead of commas.",
+ "functions": [
+  {
+   "name": "LEN",
+   "category": "String",
+   "description": "Number of characters, excluding trailing spaces.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "string",
+       "description": "a character expression"
+      }
+     ],
+     "returns": "int (bigint for max types)"
+    }
+   ]
+  },
+  {
+   "name": "DATALENGTH",
+   "category": "String",
+   "description": "Number of bytes used to represent an expression.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "expression",
+       "description": "any expression"
+      }
+     ],
+     "returns": "int (bigint for max types)"
+    }
+   ]
+  },
+  {
+   "name": "LEFT",
+   "category": "String",
+   "description": "The first characters of a string.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "string",
+       "description": "a character expression"
+      },
+      {
+       "name": "length",
+       "description": "how many characters, from the left"
+      }
+     ],
+     "returns": "varchar or nvarchar"
+    }
+   ]
+  },
+  {
+   "name": "RIGHT",
+   "category": "String",
+   "description": "The last characters of a string.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "string",
+       "description": "a character expression"
+      },
+      {
+       "name": "length",
+       "description": "how many characters, from the right"
+      }
+     ],
+     "returns": "varchar or nvarchar"
+    }
+   ]
+  },
+  {
+   "name": "SUBSTRING",
+   "category": "String",
+   "description": "Part of a string, binary or text value.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "expression",
+       "description": "a character, binary or text value"
+      },
+      {
+       "name": "start",
+       "description": "1-based position of the first character"
+      },
+      {
+       "name": "length",
+       "description": "how many characters"
+      }
+     ],
+     "returns": "same type as expression"
+    }
+   ]
+  },
+  {
+   "name": "CHARINDEX",
+   "category": "String",
+   "description": "1-based position of one string in another; 0 when absent.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "find",
+       "description": "the string to look for"
+      },
+      {
+       "name": "search",
+       "description": "the string to search"
+      }
+     ],
+     "returns": "int (bigint for max types)"
+    },
+    {
+     "parameters": [
+      {
+       "name": "find",
+       "description": "the string to look for"
+      },
+      {
+       "name": "search",
+       "description": "the string to search"
+      },
+      {
+       "name": "start",
+       "description": "1-based position to start from"
+      }
+     ],
+     "returns": "int (bigint for max types)"
+    }
+   ]
+  },
+  {
+   "name": "PATINDEX",
+   "category": "String",
+   "description": "1-based position of the first match of a LIKE pattern; 0 when absent.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "pattern",
+       "description": "a LIKE pattern, usually %…%"
+      },
+      {
+       "name": "string",
+       "description": "a character expression"
+      }
+     ],
+     "returns": "int (bigint for max types)"
+    }
+   ]
+  },
+  {
+   "name": "REPLACE",
+   "category": "String",
+   "description": "Replaces every occurrence of a substring.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "string",
+       "description": "a character expression"
+      },
+      {
+       "name": "find",
+       "description": "the substring to replace"
+      },
+      {
+       "name": "replacement",
+       "description": "what to put in its place"
+      }
+     ],
+     "returns": "varchar or nvarchar"
+    }
+   ]
+  },
+  {
+   "name": "REPLICATE",
+   "category": "String",
+   "description": "Repeats a string a number of times.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "string",
+       "description": "a character expression"
+      },
+      {
+       "name": "count",
+       "description": "how many times"
+      }
+     ],
+     "returns": "same type as string"
+    }
+   ]
+  },
+  {
+   "name": "LTRIM",
+   "category": "String",
+   "description": "Removes leading spaces (or the given characters).",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "string",
+       "description": "a character expression"
+      }
+     ],
+     "returns": "varchar or nvarchar"
+    },
+    {
+     "parameters": [
+      {
+       "name": "string",
+       "description": "a character expression"
+      },
+      {
+       "name": "characters",
+       "description": "characters to remove (SQL Server 2022+)"
+      }
+     ],
+     "returns": "varchar or nvarchar"
+    }
+   ]
+  },
+  {
+   "name": "RTRIM",
+   "category": "String",
+   "description": "Removes trailing spaces (or the given characters).",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "string",
+       "description": "a character expression"
+      }
+     ],
+     "returns": "varchar or nvarchar"
+    },
+    {
+     "parameters": [
+      {
+       "name": "string",
+       "description": "a character expression"
+      },
+      {
+       "name": "characters",
+       "description": "characters to remove (SQL Server 2022+)"
+      }
+     ],
+     "returns": "varchar or nvarchar"
+    }
+   ]
+  },
+  {
+   "name": "TRIM",
+   "category": "String",
+   "description": "Removes leading and trailing spaces (or characters).",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "string",
+       "description": "a character expression"
+      }
+     ],
+     "returns": "varchar or nvarchar"
+    }
+   ]
+  },
+  {
+   "name": "UPPER",
+   "category": "String",
+   "description": "Converts to upper case.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "string",
+       "description": "a character expression"
+      }
+     ],
+     "returns": "varchar or nvarchar"
+    }
+   ]
+  },
+  {
+   "name": "LOWER",
+   "category": "String",
+   "description": "Converts to lower case.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "string",
+       "description": "a character expression"
+      }
+     ],
+     "returns": "varchar or nvarchar"
+    }
+   ]
+  },
+  {
+   "name": "CONCAT",
+   "category": "String",
+   "description": "Joins values as strings; NULL becomes an empty string.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "value1",
+       "description": "first value"
+      },
+      {
+       "name": "value2",
+       "description": "second value"
+      },
+      {
+       "name": "…",
+       "description": "more values"
+      }
+     ],
+     "returns": "varchar or nvarchar"
+    }
+   ]
+  },
+  {
+   "name": "CONCAT_WS",
+   "category": "String",
+   "description": "Joins values with a separator, skipping NULLs.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "separator",
+       "description": "placed between values"
+      },
+      {
+       "name": "value1",
+       "description": "first value"
+      },
+      {
+       "name": "value2",
+       "description": "second value"
+      },
+      {
+       "name": "…",
+       "description": "more values"
+      }
+     ],
+     "returns": "varchar or nvarchar"
+    }
+   ]
+  },
+  {
+   "name": "STRING_AGG",
+   "category": "String",
+   "description": "Concatenates the values of a group with a separator (add WITHIN GROUP (ORDER BY …) for order).",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "expression",
+       "description": "any expression"
+      },
+      {
+       "name": "separator",
+       "description": "placed between values"
+      }
+     ],
+     "returns": "varchar or nvarchar"
+    }
+   ]
+  },
+  {
+   "name": "FORMAT",
+   "category": "String",
+   "description": "Formats a value with a .NET format string (slow on large sets).",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "value",
+       "description": "a number or date/time"
+      },
+      {
+       "name": "format",
+       "description": "e.g. 'yyyy-MM-dd', 'N2'"
+      }
+     ],
+     "returns": "nvarchar"
+    },
+    {
+     "parameters": [
+      {
+       "name": "value",
+       "description": "a number or date/time"
+      },
+      {
+       "name": "format",
+       "description": "e.g. 'yyyy-MM-dd', 'N2'"
+      },
+      {
+       "name": "culture",
+       "description": "e.g. 'en-GB'"
+      }
+     ],
+     "returns": "nvarchar"
+    }
+   ]
+  },
+  {
+   "name": "STUFF",
+   "category": "String",
+   "description": "Deletes characters at a position and inserts a string there.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "string",
+       "description": "a character expression"
+      },
+      {
+       "name": "start",
+       "description": "1-based position"
+      },
+      {
+       "name": "length",
+       "description": "how many characters to delete"
+      },
+      {
+       "name": "insert",
+       "description": "what to insert"
+      }
+     ],
+     "returns": "same type as string"
+    }
+   ]
+  },
+  {
+   "name": "REVERSE",
+   "category": "String",
+   "description": "Reverses a string.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "string",
+       "description": "a character expression"
+      }
+     ],
+     "returns": "varchar or nvarchar"
+    }
+   ]
+  },
+  {
+   "name": "QUOTENAME",
+   "category": "String",
+   "description": "Delimits a name so it is a valid identifier: [name].",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "name",
+       "description": "up to 128 characters"
+      }
+     ],
+     "returns": "nvarchar(258)"
+    },
+    {
+     "parameters": [
+      {
+       "name": "name",
+       "description": "up to 128 characters"
+      },
+      {
+       "name": "quote",
+       "description": "one of [ ] ' \" ( ) < > ` { }"
+      }
+     ],
+     "returns": "nvarchar(258)"
+    }
+   ]
+  },
+  {
+   "name": "TRANSLATE",
+   "category": "String",
+   "description": "Replaces characters one for one.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "string",
+       "description": "a character expression"
+      },
+      {
+       "name": "characters",
+       "description": "characters to replace"
+      },
+      {
+       "name": "translations",
+       "description": "replacements, same length"
+      }
+     ],
+     "returns": "same type as string"
+    }
+   ]
+  },
+  {
+   "name": "SPACE",
+   "category": "String",
+   "description": "A string of spaces.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "count",
+       "description": "how many spaces"
+      }
+     ],
+     "returns": "varchar"
+    }
+   ]
+  },
+  {
+   "name": "CHAR",
+   "category": "String",
+   "description": "The character for an ASCII code.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "code",
+       "description": "0–255"
+      }
+     ],
+     "returns": "char(1)"
+    }
+   ]
+  },
+  {
+   "name": "NCHAR",
+   "category": "String",
+   "description": "The Unicode character for a code.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "code",
+       "description": "a Unicode code point"
+      }
+     ],
+     "returns": "nchar(1)"
+    }
+   ]
+  },
+  {
+   "name": "ASCII",
+   "category": "String",
+   "description": "ASCII code of the first character.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "string",
+       "description": "a character expression"
+      }
+     ],
+     "returns": "int"
+    }
+   ]
+  },
+  {
+   "name": "UNICODE",
+   "category": "String",
+   "description": "Unicode code of the first character.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "string",
+       "description": "a character expression"
+      }
+     ],
+     "returns": "int"
+    }
+   ]
+  },
+  {
+   "name": "STRING_ESCAPE",
+   "category": "String",
+   "description": "Escapes special characters for a target format.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "text",
+       "description": "the text to escape"
+      },
+      {
+       "name": "type",
+       "description": "'json'"
+      }
+     ],
+     "returns": "nvarchar(max)"
+    }
+   ]
+  },
+  {
+   "name": "SOUNDEX",
+   "category": "String",
+   "description": "Four-character phonetic code.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "string",
+       "description": "a character expression"
+      }
+     ],
+     "returns": "varchar(4)"
+    }
+   ]
+  },
+  {
+   "name": "DIFFERENCE",
+   "category": "String",
+   "description": "Similarity of two SOUNDEX codes, 0–4.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "string1",
+       "description": "first string"
+      },
+      {
+       "name": "string2",
+       "description": "second string"
+      }
+     ],
+     "returns": "int"
+    }
+   ]
+  },
+  {
+   "name": "GETDATE",
+   "category": "Date and time",
+   "description": "Current local date and time (datetime).",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "datetime"
+    }
+   ]
+  },
+  {
+   "name": "GETUTCDATE",
+   "category": "Date and time",
+   "description": "Current UTC date and time (datetime).",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "datetime"
+    }
+   ]
+  },
+  {
+   "name": "SYSDATETIME",
+   "category": "Date and time",
+   "description": "Current local date and time, higher precision.",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "datetime2(7)"
+    }
+   ]
+  },
+  {
+   "name": "SYSUTCDATETIME",
+   "category": "Date and time",
+   "description": "Current UTC date and time, higher precision.",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "datetime2(7)"
+    }
+   ]
+  },
+  {
+   "name": "SYSDATETIMEOFFSET",
+   "category": "Date and time",
+   "description": "Current date and time with the server's offset.",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "datetimeoffset(7)"
+    }
+   ]
+  },
+  {
+   "name": "DATEADD",
+   "category": "Date and time",
+   "description": "Adds a number of date parts to a date.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "datepart",
+       "description": "year, quarter, month, dayofyear, day, week, weekday, hour, minute, second, millisecond, …"
+      },
+      {
+       "name": "number",
+       "description": "how many (negative to subtract)"
+      },
+      {
+       "name": "date",
+       "description": "a date, time, datetime2 or datetimeoffset value"
+      }
+     ],
+     "returns": "type of date"
+    }
+   ]
+  },
+  {
+   "name": "DATEDIFF",
+   "category": "Date and time",
+   "description": "Number of date-part boundaries crossed between two dates.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "datepart",
+       "description": "year, quarter, month, dayofyear, day, week, weekday, hour, minute, second, millisecond, …"
+      },
+      {
+       "name": "startdate",
+       "description": "the earlier date"
+      },
+      {
+       "name": "enddate",
+       "description": "the later date"
+      }
+     ],
+     "returns": "int"
+    }
+   ]
+  },
+  {
+   "name": "DATEDIFF_BIG",
+   "category": "Date and time",
+   "description": "DATEDIFF for large differences.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "datepart",
+       "description": "year, quarter, month, dayofyear, day, week, weekday, hour, minute, second, millisecond, …"
+      },
+      {
+       "name": "startdate",
+       "description": "the earlier date"
+      },
+      {
+       "name": "enddate",
+       "description": "the later date"
+      }
+     ],
+     "returns": "bigint"
+    }
+   ]
+  },
+  {
+   "name": "DATEPART",
+   "category": "Date and time",
+   "description": "A date part as an integer.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "datepart",
+       "description": "year, quarter, month, dayofyear, day, week, weekday, hour, minute, second, millisecond, …"
+      },
+      {
+       "name": "date",
+       "description": "a date, time, datetime2 or datetimeoffset value"
+      }
+     ],
+     "returns": "int"
+    }
+   ]
+  },
+  {
+   "name": "DATENAME",
+   "category": "Date and time",
+   "description": "A date part as a string (e.g. the month name).",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "datepart",
+       "description": "year, quarter, month, dayofyear, day, week, weekday, hour, minute, second, millisecond, …"
+      },
+      {
+       "name": "date",
+       "description": "a date, time, datetime2 or datetimeoffset value"
+      }
+     ],
+     "returns": "nvarchar"
+    }
+   ]
+  },
+  {
+   "name": "DATEFROMPARTS",
+   "category": "Date and time",
+   "description": "Builds a date.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "year",
+       "description": "e.g. 2026"
+      },
+      {
+       "name": "month",
+       "description": "1–12"
+      },
+      {
+       "name": "day",
+       "description": "1–31"
+      }
+     ],
+     "returns": "date"
+    }
+   ]
+  },
+  {
+   "name": "DATETIME2FROMPARTS",
+   "category": "Date and time",
+   "description": "Builds a datetime2.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "year",
+       "description": ""
+      },
+      {
+       "name": "month",
+       "description": ""
+      },
+      {
+       "name": "day",
+       "description": ""
+      },
+      {
+       "name": "hour",
+       "description": ""
+      },
+      {
+       "name": "minute",
+       "description": ""
+      },
+      {
+       "name": "seconds",
+       "description": ""
+      },
+      {
+       "name": "fractions",
+       "description": "in units of 10^-precision"
+      },
+      {
+       "name": "precision",
+       "description": "0–7"
+      }
+     ],
+     "returns": "datetime2"
+    }
+   ]
+  },
+  {
+   "name": "TIMEFROMPARTS",
+   "category": "Date and time",
+   "description": "Builds a time.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "hour",
+       "description": ""
+      },
+      {
+       "name": "minute",
+       "description": ""
+      },
+      {
+       "name": "seconds",
+       "description": ""
+      },
+      {
+       "name": "fractions",
+       "description": ""
+      },
+      {
+       "name": "precision",
+       "description": "0–7"
+      }
+     ],
+     "returns": "time"
+    }
+   ]
+  },
+  {
+   "name": "EOMONTH",
+   "category": "Date and time",
+   "description": "Last day of the month.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "date",
+       "description": "a date, time, datetime2 or datetimeoffset value"
+      }
+     ],
+     "returns": "date"
+    },
+    {
+     "parameters": [
+      {
+       "name": "date",
+       "description": "a date, time, datetime2 or datetimeoffset value"
+      },
+      {
+       "name": "months",
+       "description": "months to add first"
+      }
+     ],
+     "returns": "date"
+    }
+   ]
+  },
+  {
+   "name": "YEAR",
+   "category": "Date and time",
+   "description": "The year of a date.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "date",
+       "description": "a date, time, datetime2 or datetimeoffset value"
+      }
+     ],
+     "returns": "int"
+    }
+   ]
+  },
+  {
+   "name": "MONTH",
+   "category": "Date and time",
+   "description": "The month of a date, 1–12.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "date",
+       "description": "a date, time, datetime2 or datetimeoffset value"
+      }
+     ],
+     "returns": "int"
+    }
+   ]
+  },
+  {
+   "name": "DAY",
+   "category": "Date and time",
+   "description": "The day of the month.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "date",
+       "description": "a date, time, datetime2 or datetimeoffset value"
+      }
+     ],
+     "returns": "int"
+    }
+   ]
+  },
+  {
+   "name": "ISDATE",
+   "category": "Date and time",
+   "description": "1 when the string is a valid datetime (not datetime2).",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "string",
+       "description": "a character expression"
+      }
+     ],
+     "returns": "int"
+    }
+   ]
+  },
+  {
+   "name": "DATETRUNC",
+   "category": "Date and time",
+   "description": "Truncates a date to a date part (SQL Server 2022+).",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "datepart",
+       "description": "year, quarter, month, dayofyear, day, week, weekday, hour, minute, second, millisecond, …"
+      },
+      {
+       "name": "date",
+       "description": "a date, time, datetime2 or datetimeoffset value"
+      }
+     ],
+     "returns": "type of date"
+    }
+   ]
+  },
+  {
+   "name": "DATE_BUCKET",
+   "category": "Date and time",
+   "description": "Start of the fixed-width bucket a date falls in (SQL Server 2022+).",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "datepart",
+       "description": "year, quarter, month, dayofyear, day, week, weekday, hour, minute, second, millisecond, …"
+      },
+      {
+       "name": "number",
+       "description": "bucket width"
+      },
+      {
+       "name": "date",
+       "description": "a date, time, datetime2 or datetimeoffset value"
+      }
+     ],
+     "returns": "type of date"
+    },
+    {
+     "parameters": [
+      {
+       "name": "datepart",
+       "description": "year, quarter, month, dayofyear, day, week, weekday, hour, minute, second, millisecond, …"
+      },
+      {
+       "name": "number",
+       "description": "bucket width"
+      },
+      {
+       "name": "date",
+       "description": "a date, time, datetime2 or datetimeoffset value"
+      },
+      {
+       "name": "origin",
+       "description": "where buckets start"
+      }
+     ],
+     "returns": "type of date"
+    }
+   ]
+  },
+  {
+   "name": "SWITCHOFFSET",
+   "category": "Date and time",
+   "description": "Changes a datetimeoffset's time zone offset.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "datetimeoffset",
+       "description": "the value"
+      },
+      {
+       "name": "offset",
+       "description": "e.g. '+01:00'"
+      }
+     ],
+     "returns": "datetimeoffset"
+    }
+   ]
+  },
+  {
+   "name": "TODATETIMEOFFSET",
+   "category": "Date and time",
+   "description": "Attaches an offset to a local date/time.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "date",
+       "description": "a date, time, datetime2 or datetimeoffset value"
+      },
+      {
+       "name": "offset",
+       "description": "e.g. '+01:00'"
+      }
+     ],
+     "returns": "datetimeoffset"
+    }
+   ]
+  },
+  {
+   "name": "CAST",
+   "category": "Conversion",
+   "description": "Converts an expression to a type.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "expression",
+       "description": "any expression"
+      },
+      {
+       "name": "data_type",
+       "description": "e.g. int, decimal(10,2), nvarchar(50)"
+      }
+     ],
+     "returns": "data_type"
+    }
+   ],
+   "label": "CAST(expression AS data_type)",
+   "separators": [
+    "AS"
+   ]
+  },
+  {
+   "name": "TRY_CAST",
+   "category": "Conversion",
+   "description": "CAST, or NULL when the conversion fails.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "expression",
+       "description": "any expression"
+      },
+      {
+       "name": "data_type",
+       "description": "e.g. int, date"
+      }
+     ],
+     "returns": "data_type"
+    }
+   ],
+   "label": "TRY_CAST(expression AS data_type)",
+   "separators": [
+    "AS"
+   ]
+  },
+  {
+   "name": "CONVERT",
+   "category": "Conversion",
+   "description": "Converts an expression to a type, with an optional style.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "data_type",
+       "description": "e.g. varchar(30), date"
+      },
+      {
+       "name": "expression",
+       "description": "any expression"
+      }
+     ],
+     "returns": "data_type"
+    },
+    {
+     "parameters": [
+      {
+       "name": "data_type",
+       "description": "e.g. varchar(30), date"
+      },
+      {
+       "name": "expression",
+       "description": "any expression"
+      },
+      {
+       "name": "style",
+       "description": "e.g. 23 (yyyy-mm-dd), 120 (ODBC), 126 (ISO 8601)"
+      }
+     ],
+     "returns": "data_type"
+    }
+   ]
+  },
+  {
+   "name": "TRY_CONVERT",
+   "category": "Conversion",
+   "description": "CONVERT, or NULL when the conversion fails.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "data_type",
+       "description": "e.g. int, date"
+      },
+      {
+       "name": "expression",
+       "description": "any expression"
+      }
+     ],
+     "returns": "data_type"
+    },
+    {
+     "parameters": [
+      {
+       "name": "data_type",
+       "description": "e.g. int, date"
+      },
+      {
+       "name": "expression",
+       "description": "any expression"
+      },
+      {
+       "name": "style",
+       "description": "conversion style"
+      }
+     ],
+     "returns": "data_type"
+    }
+   ]
+  },
+  {
+   "name": "PARSE",
+   "category": "Conversion",
+   "description": "Converts a string with a .NET culture (slow).",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "string",
+       "description": "a character expression"
+      },
+      {
+       "name": "data_type",
+       "description": "a date/time or number type"
+      }
+     ],
+     "returns": "data_type"
+    },
+    {
+     "parameters": [
+      {
+       "name": "string",
+       "description": "a character expression"
+      },
+      {
+       "name": "data_type",
+       "description": "a date/time or number type"
+      },
+      {
+       "name": "culture",
+       "description": "e.g. 'en-GB'"
+      }
+     ],
+     "returns": "data_type"
+    }
+   ],
+   "separators": [
+    "AS",
+    "USING"
+   ]
+  },
+  {
+   "name": "TRY_PARSE",
+   "category": "Conversion",
+   "description": "PARSE, or NULL when it fails.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "string",
+       "description": "a character expression"
+      },
+      {
+       "name": "data_type",
+       "description": "a date/time or number type"
+      }
+     ],
+     "returns": "data_type"
+    },
+    {
+     "parameters": [
+      {
+       "name": "string",
+       "description": "a character expression"
+      },
+      {
+       "name": "data_type",
+       "description": "a date/time or number type"
+      },
+      {
+       "name": "culture",
+       "description": "e.g. 'en-GB'"
+      }
+     ],
+     "returns": "data_type"
+    }
+   ],
+   "separators": [
+    "AS",
+    "USING"
+   ]
+  },
+  {
+   "name": "IIF",
+   "category": "Logical",
+   "description": "One of two values depending on a condition.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "condition",
+       "description": "a Boolean expression"
+      },
+      {
+       "name": "true_value",
+       "description": "when true"
+      },
+      {
+       "name": "false_value",
+       "description": "when false or unknown"
+      }
+     ],
+     "returns": "the higher-precedence type of the two values"
+    }
+   ]
+  },
+  {
+   "name": "CHOOSE",
+   "category": "Logical",
+   "description": "The value at a 1-based index.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "index",
+       "description": "1-based"
+      },
+      {
+       "name": "value1",
+       "description": "first value"
+      },
+      {
+       "name": "value2",
+       "description": "second value"
+      },
+      {
+       "name": "…",
+       "description": "more values"
+      }
+     ],
+     "returns": "the highest-precedence type of the values"
+    }
+   ]
+  },
+  {
+   "name": "COALESCE",
+   "category": "Logical",
+   "description": "The first value that is not NULL.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "value1",
+       "description": "first value"
+      },
+      {
+       "name": "value2",
+       "description": "second value"
+      },
+      {
+       "name": "…",
+       "description": "more values"
+      }
+     ],
+     "returns": "the highest-precedence type of the values"
+    }
+   ]
+  },
+  {
+   "name": "ISNULL",
+   "category": "Logical",
+   "description": "The replacement when the check expression is NULL.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "check",
+       "description": "the value to test"
+      },
+      {
+       "name": "replacement",
+       "description": "used when it is NULL"
+      }
+     ],
+     "returns": "type of the check expression"
+    }
+   ]
+  },
+  {
+   "name": "NULLIF",
+   "category": "Logical",
+   "description": "NULL when the two values are equal, else the first.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "value1",
+       "description": "returned unless equal"
+      },
+      {
+       "name": "value2",
+       "description": "compared with value1"
+      }
+     ],
+     "returns": "type of the first value"
+    }
+   ]
+  },
+  {
+   "name": "GREATEST",
+   "category": "Logical",
+   "description": "The largest value (SQL Server 2022+).",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "value1",
+       "description": ""
+      },
+      {
+       "name": "value2",
+       "description": ""
+      },
+      {
+       "name": "…",
+       "description": "more values"
+      }
+     ],
+     "returns": "the highest-precedence type"
+    }
+   ]
+  },
+  {
+   "name": "LEAST",
+   "category": "Logical",
+   "description": "The smallest value (SQL Server 2022+).",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "value1",
+       "description": ""
+      },
+      {
+       "name": "value2",
+       "description": ""
+      },
+      {
+       "name": "…",
+       "description": "more values"
+      }
+     ],
+     "returns": "the highest-precedence type"
+    }
+   ]
+  },
+  {
+   "name": "ABS",
+   "category": "Mathematical",
+   "description": "Absolute value.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "number",
+       "description": "a numeric expression"
+      }
+     ],
+     "returns": "type of number"
+    }
+   ]
+  },
+  {
+   "name": "CEILING",
+   "category": "Mathematical",
+   "description": "Smallest integer greater than or equal.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "number",
+       "description": "a numeric expression"
+      }
+     ],
+     "returns": "type of number"
+    }
+   ]
+  },
+  {
+   "name": "FLOOR",
+   "category": "Mathematical",
+   "description": "Largest integer less than or equal.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "number",
+       "description": "a numeric expression"
+      }
+     ],
+     "returns": "type of number"
+    }
+   ]
+  },
+  {
+   "name": "ROUND",
+   "category": "Mathematical",
+   "description": "Rounds (or truncates) to a number of decimal places.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "number",
+       "description": "a numeric expression"
+      },
+      {
+       "name": "length",
+       "description": "decimal places (negative: left of the point)"
+      }
+     ],
+     "returns": "type of number"
+    },
+    {
+     "parameters": [
+      {
+       "name": "number",
+       "description": "a numeric expression"
+      },
+      {
+       "name": "length",
+       "description": "decimal places"
+      },
+      {
+       "name": "function",
+       "description": "0 rounds, anything else truncates"
+      }
+     ],
+     "returns": "type of number"
+    }
+   ]
+  },
+  {
+   "name": "POWER",
+   "category": "Mathematical",
+   "description": "A number raised to a power.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "number",
+       "description": "a numeric expression"
+      },
+      {
+       "name": "power",
+       "description": "the exponent"
+      }
+     ],
+     "returns": "type of number"
+    }
+   ]
+  },
+  {
+   "name": "SQRT",
+   "category": "Mathematical",
+   "description": "Square root.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "number",
+       "description": "a numeric expression"
+      }
+     ],
+     "returns": "float"
+    }
+   ]
+  },
+  {
+   "name": "SQUARE",
+   "category": "Mathematical",
+   "description": "Square.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "number",
+       "description": "a numeric expression"
+      }
+     ],
+     "returns": "float"
+    }
+   ]
+  },
+  {
+   "name": "SIGN",
+   "category": "Mathematical",
+   "description": "-1, 0 or 1.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "number",
+       "description": "a numeric expression"
+      }
+     ],
+     "returns": "type of number"
+    }
+   ]
+  },
+  {
+   "name": "RAND",
+   "category": "Mathematical",
+   "description": "Random float between 0 and 1 (once per query unless seeded per row).",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "float"
+    },
+    {
+     "parameters": [
+      {
+       "name": "seed",
+       "description": "int"
+      }
+     ],
+     "returns": "float"
+    }
+   ]
+  },
+  {
+   "name": "LOG",
+   "category": "Mathematical",
+   "description": "Natural logarithm, or to a base.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "number",
+       "description": "a numeric expression"
+      }
+     ],
+     "returns": "float"
+    },
+    {
+     "parameters": [
+      {
+       "name": "number",
+       "description": "a numeric expression"
+      },
+      {
+       "name": "base",
+       "description": "the logarithm base"
+      }
+     ],
+     "returns": "float"
+    }
+   ]
+  },
+  {
+   "name": "LOG10",
+   "category": "Mathematical",
+   "description": "Base-10 logarithm.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "number",
+       "description": "a numeric expression"
+      }
+     ],
+     "returns": "float"
+    }
+   ]
+  },
+  {
+   "name": "EXP",
+   "category": "Mathematical",
+   "description": "e raised to a power.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "number",
+       "description": "a numeric expression"
+      }
+     ],
+     "returns": "float"
+    }
+   ]
+  },
+  {
+   "name": "PI",
+   "category": "Mathematical",
+   "description": "π.",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "float"
+    }
+   ]
+  },
+  {
+   "name": "COUNT",
+   "category": "Aggregate",
+   "description": "Number of rows (*) or of non-NULL values.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "expression",
+       "description": "* or an expression; DISTINCT counts distinct values"
+      }
+     ],
+     "returns": "int"
+    }
+   ]
+  },
+  {
+   "name": "COUNT_BIG",
+   "category": "Aggregate",
+   "description": "COUNT as bigint.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "expression",
+       "description": "* or an expression"
+      }
+     ],
+     "returns": "bigint"
+    }
+   ]
+  },
+  {
+   "name": "SUM",
+   "category": "Aggregate",
+   "description": "Sum of the values (NULLs ignored).",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "expression",
+       "description": "any expression"
+      }
+     ],
+     "returns": "type of expression (widened)"
+    }
+   ]
+  },
+  {
+   "name": "AVG",
+   "category": "Aggregate",
+   "description": "Average of the values (NULLs ignored; integer for integer input).",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "expression",
+       "description": "any expression"
+      }
+     ],
+     "returns": "type of expression"
+    }
+   ]
+  },
+  {
+   "name": "MIN",
+   "category": "Aggregate",
+   "description": "Smallest value.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "expression",
+       "description": "any expression"
+      }
+     ],
+     "returns": "type of expression"
+    }
+   ]
+  },
+  {
+   "name": "MAX",
+   "category": "Aggregate",
+   "description": "Largest value.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "expression",
+       "description": "any expression"
+      }
+     ],
+     "returns": "type of expression"
+    }
+   ]
+  },
+  {
+   "name": "STDEV",
+   "category": "Aggregate",
+   "description": "Sample standard deviation.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "expression",
+       "description": "any expression"
+      }
+     ],
+     "returns": "float"
+    }
+   ]
+  },
+  {
+   "name": "VAR",
+   "category": "Aggregate",
+   "description": "Sample variance.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "expression",
+       "description": "any expression"
+      }
+     ],
+     "returns": "float"
+    }
+   ]
+  },
+  {
+   "name": "APPROX_COUNT_DISTINCT",
+   "category": "Aggregate",
+   "description": "Approximate number of distinct values, faster on large sets.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "expression",
+       "description": "any expression"
+      }
+     ],
+     "returns": "bigint"
+    }
+   ]
+  },
+  {
+   "name": "GROUPING",
+   "category": "Aggregate",
+   "description": "1 when the column is aggregated in this ROLLUP/CUBE row.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "column",
+       "description": "a GROUP BY column"
+      }
+     ],
+     "returns": "tinyint"
+    }
+   ]
+  },
+  {
+   "name": "ROW_NUMBER",
+   "category": "Ranking and window",
+   "description": "Sequential number within the partition (needs OVER).",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "bigint"
+    }
+   ]
+  },
+  {
+   "name": "RANK",
+   "category": "Ranking and window",
+   "description": "Rank with gaps after ties (needs OVER).",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "bigint"
+    }
+   ]
+  },
+  {
+   "name": "DENSE_RANK",
+   "category": "Ranking and window",
+   "description": "Rank without gaps (needs OVER).",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "bigint"
+    }
+   ]
+  },
+  {
+   "name": "NTILE",
+   "category": "Ranking and window",
+   "description": "Bucket number when rows are split into groups (needs OVER).",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "groups",
+       "description": "how many groups"
+      }
+     ],
+     "returns": "bigint"
+    }
+   ]
+  },
+  {
+   "name": "LAG",
+   "category": "Ranking and window",
+   "description": "A value from a previous row (needs OVER).",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "expression",
+       "description": "any expression"
+      }
+     ],
+     "returns": "type of expression"
+    },
+    {
+     "parameters": [
+      {
+       "name": "expression",
+       "description": "any expression"
+      },
+      {
+       "name": "offset",
+       "description": "rows back, default 1"
+      }
+     ],
+     "returns": "type of expression"
+    },
+    {
+     "parameters": [
+      {
+       "name": "expression",
+       "description": "any expression"
+      },
+      {
+       "name": "offset",
+       "description": "rows back"
+      },
+      {
+       "name": "default",
+       "description": "when there is no such row"
+      }
+     ],
+     "returns": "type of expression"
+    }
+   ]
+  },
+  {
+   "name": "LEAD",
+   "category": "Ranking and window",
+   "description": "A value from a following row (needs OVER).",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "expression",
+       "description": "any expression"
+      }
+     ],
+     "returns": "type of expression"
+    },
+    {
+     "parameters": [
+      {
+       "name": "expression",
+       "description": "any expression"
+      },
+      {
+       "name": "offset",
+       "description": "rows ahead, default 1"
+      }
+     ],
+     "returns": "type of expression"
+    },
+    {
+     "parameters": [
+      {
+       "name": "expression",
+       "description": "any expression"
+      },
+      {
+       "name": "offset",
+       "description": "rows ahead"
+      },
+      {
+       "name": "default",
+       "description": "when there is no such row"
+      }
+     ],
+     "returns": "type of expression"
+    }
+   ]
+  },
+  {
+   "name": "FIRST_VALUE",
+   "category": "Ranking and window",
+   "description": "First value in the window frame.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "expression",
+       "description": "any expression"
+      }
+     ],
+     "returns": "type of expression"
+    }
+   ]
+  },
+  {
+   "name": "LAST_VALUE",
+   "category": "Ranking and window",
+   "description": "Last value in the window frame (mind the default frame).",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "expression",
+       "description": "any expression"
+      }
+     ],
+     "returns": "type of expression"
+    }
+   ]
+  },
+  {
+   "name": "PERCENT_RANK",
+   "category": "Ranking and window",
+   "description": "Relative rank, 0–1.",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "float"
+    }
+   ]
+  },
+  {
+   "name": "CUME_DIST",
+   "category": "Ranking and window",
+   "description": "Cumulative distribution, 0–1.",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "float"
+    }
+   ]
+  },
+  {
+   "name": "JSON_VALUE",
+   "category": "JSON",
+   "description": "A scalar from JSON.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "json",
+       "description": "a JSON string"
+      },
+      {
+       "name": "path",
+       "description": "e.g. '$.customer.name' (prefix strict for errors)"
+      }
+     ],
+     "returns": "nvarchar(4000)"
+    }
+   ]
+  },
+  {
+   "name": "JSON_QUERY",
+   "category": "JSON",
+   "description": "An object or array from JSON.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "json",
+       "description": "a JSON string"
+      }
+     ],
+     "returns": "nvarchar(max)"
+    },
+    {
+     "parameters": [
+      {
+       "name": "json",
+       "description": "a JSON string"
+      },
+      {
+       "name": "path",
+       "description": "e.g. '$.customer.name' (prefix strict for errors)"
+      }
+     ],
+     "returns": "nvarchar(max)"
+    }
+   ]
+  },
+  {
+   "name": "JSON_MODIFY",
+   "category": "JSON",
+   "description": "JSON with one property updated.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "json",
+       "description": "a JSON string"
+      },
+      {
+       "name": "path",
+       "description": "e.g. '$.customer.name' (prefix strict for errors)"
+      },
+      {
+       "name": "value",
+       "description": "new value (NULL deletes)"
+      }
+     ],
+     "returns": "nvarchar(max)"
+    }
+   ]
+  },
+  {
+   "name": "ISJSON",
+   "category": "JSON",
+   "description": "1 when the string is valid JSON.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "string",
+       "description": "a character expression"
+      }
+     ],
+     "returns": "int"
+    },
+    {
+     "parameters": [
+      {
+       "name": "string",
+       "description": "a character expression"
+      },
+      {
+       "name": "type",
+       "description": "VALUE, ARRAY, OBJECT or SCALAR (SQL Server 2022+)"
+      }
+     ],
+     "returns": "int"
+    }
+   ]
+  },
+  {
+   "name": "JSON_OBJECT",
+   "category": "JSON",
+   "description": "Builds a JSON object: JSON_OBJECT('key': value, …) (SQL Server 2022+).",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "key: value",
+       "description": "pairs separated by commas"
+      }
+     ],
+     "returns": "nvarchar(max)"
+    }
+   ]
+  },
+  {
+   "name": "JSON_ARRAY",
+   "category": "JSON",
+   "description": "Builds a JSON array (SQL Server 2022+).",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "value1",
+       "description": ""
+      },
+      {
+       "name": "…",
+       "description": "more values"
+      }
+     ],
+     "returns": "nvarchar(max)"
+    }
+   ]
+  },
+  {
+   "name": "NEWID",
+   "category": "Metadata and system",
+   "description": "A new random uniqueidentifier.",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "uniqueidentifier"
+    }
+   ]
+  },
+  {
+   "name": "SCOPE_IDENTITY",
+   "category": "Metadata and system",
+   "description": "Last identity value inserted in this scope.",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "numeric(38,0)"
+    }
+   ]
+  },
+  {
+   "name": "OBJECT_ID",
+   "category": "Metadata and system",
+   "description": "Object id of a name, or NULL.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "name",
+       "description": "e.g. 'dbo.Orders'"
+      }
+     ],
+     "returns": "int"
+    },
+    {
+     "parameters": [
+      {
+       "name": "name",
+       "description": "e.g. 'dbo.Orders'"
+      },
+      {
+       "name": "type",
+       "description": "e.g. 'U' table, 'V' view, 'P' procedure"
+      }
+     ],
+     "returns": "int"
+    }
+   ]
+  },
+  {
+   "name": "OBJECT_NAME",
+   "category": "Metadata and system",
+   "description": "Name of an object id.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "object_id",
+       "description": "the id"
+      }
+     ],
+     "returns": "sysname"
+    },
+    {
+     "parameters": [
+      {
+       "name": "object_id",
+       "description": "the id"
+      },
+      {
+       "name": "database_id",
+       "description": "the database"
+      }
+     ],
+     "returns": "sysname"
+    }
+   ]
+  },
+  {
+   "name": "OBJECT_SCHEMA_NAME",
+   "category": "Metadata and system",
+   "description": "Schema name of an object id.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "object_id",
+       "description": "the id"
+      }
+     ],
+     "returns": "sysname"
+    },
+    {
+     "parameters": [
+      {
+       "name": "object_id",
+       "description": "the id"
+      },
+      {
+       "name": "database_id",
+       "description": "the database"
+      }
+     ],
+     "returns": "sysname"
+    }
+   ]
+  },
+  {
+   "name": "SCHEMA_NAME",
+   "category": "Metadata and system",
+   "description": "Name of a schema id (default: the caller's default schema).",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "sysname"
+    },
+    {
+     "parameters": [
+      {
+       "name": "schema_id",
+       "description": "the id"
+      }
+     ],
+     "returns": "sysname"
+    }
+   ]
+  },
+  {
+   "name": "DB_ID",
+   "category": "Metadata and system",
+   "description": "Id of a database (default: the current one).",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "smallint"
+    },
+    {
+     "parameters": [
+      {
+       "name": "name",
+       "description": "database name"
+      }
+     ],
+     "returns": "smallint"
+    }
+   ]
+  },
+  {
+   "name": "DB_NAME",
+   "category": "Metadata and system",
+   "description": "Name of a database id (default: the current one).",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "nvarchar(128)"
+    },
+    {
+     "parameters": [
+      {
+       "name": "database_id",
+       "description": "the id"
+      }
+     ],
+     "returns": "nvarchar(128)"
+    }
+   ]
+  },
+  {
+   "name": "SUSER_SNAME",
+   "category": "Metadata and system",
+   "description": "Login name (default: the current login).",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "nvarchar(128)"
+    },
+    {
+     "parameters": [
+      {
+       "name": "sid",
+       "description": "a login SID"
+      }
+     ],
+     "returns": "nvarchar(128)"
+    }
+   ]
+  },
+  {
+   "name": "USER_NAME",
+   "category": "Metadata and system",
+   "description": "Database user name (default: the current user).",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "nvarchar(128)"
+    },
+    {
+     "parameters": [
+      {
+       "name": "user_id",
+       "description": "the id"
+      }
+     ],
+     "returns": "nvarchar(128)"
+    }
+   ]
+  },
+  {
+   "name": "HOST_NAME",
+   "category": "Metadata and system",
+   "description": "Client workstation name.",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "nvarchar(128)"
+    }
+   ]
+  },
+  {
+   "name": "APP_NAME",
+   "category": "Metadata and system",
+   "description": "Client application name.",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "nvarchar(128)"
+    }
+   ]
+  },
+  {
+   "name": "OBJECTPROPERTY",
+   "category": "Metadata and system",
+   "description": "A property of an object, e.g. 'IsUserTable'.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "object_id",
+       "description": "the id"
+      },
+      {
+       "name": "property",
+       "description": "the property name"
+      }
+     ],
+     "returns": "int"
+    }
+   ]
+  },
+  {
+   "name": "COLUMNPROPERTY",
+   "category": "Metadata and system",
+   "description": "A property of a column, e.g. 'IsIdentity'.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "object_id",
+       "description": "table id"
+      },
+      {
+       "name": "column",
+       "description": "column name"
+      },
+      {
+       "name": "property",
+       "description": "the property name"
+      }
+     ],
+     "returns": "int"
+    }
+   ]
+  },
+  {
+   "name": "SERVERPROPERTY",
+   "category": "Metadata and system",
+   "description": "A property of the instance, e.g. 'ProductVersion'.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "property",
+       "description": "the property name"
+      }
+     ],
+     "returns": "sql_variant"
+    }
+   ]
+  },
+  {
+   "name": "DATABASEPROPERTYEX",
+   "category": "Metadata and system",
+   "description": "A property of a database, e.g. 'Collation'.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "database",
+       "description": "database name"
+      },
+      {
+       "name": "property",
+       "description": "the property name"
+      }
+     ],
+     "returns": "sql_variant"
+    }
+   ]
+  },
+  {
+   "name": "HASHBYTES",
+   "category": "Metadata and system",
+   "description": "Hash of a value: 'SHA2_256', 'SHA2_512', 'MD5', …",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "algorithm",
+       "description": "e.g. 'SHA2_256'"
+      },
+      {
+       "name": "input",
+       "description": "character or binary value"
+      }
+     ],
+     "returns": "varbinary(8000)"
+    }
+   ]
+  },
+  {
+   "name": "CHECKSUM",
+   "category": "Metadata and system",
+   "description": "Hash of a row or expression list (for change detection, not security).",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "expression1",
+       "description": "* or a value"
+      },
+      {
+       "name": "…",
+       "description": "more values"
+      }
+     ],
+     "returns": "int"
+    }
+   ]
+  },
+  {
+   "name": "COMPRESS",
+   "category": "Metadata and system",
+   "description": "GZIP-compresses a value.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "expression",
+       "description": "any expression"
+      }
+     ],
+     "returns": "varbinary(max)"
+    }
+   ]
+  },
+  {
+   "name": "DECOMPRESS",
+   "category": "Metadata and system",
+   "description": "Decompresses a GZIP value.",
+   "signatures": [
+    {
+     "parameters": [
+      {
+       "name": "data",
+       "description": "compressed bytes"
+      }
+     ],
+     "returns": "varbinary(max)"
+    }
+   ]
+  },
+  {
+   "name": "XACT_STATE",
+   "category": "Metadata and system",
+   "description": "1 committable transaction, -1 uncommittable, 0 none.",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "smallint"
+    }
+   ]
+  },
+  {
+   "name": "ERROR_MESSAGE",
+   "category": "Error handling",
+   "description": "Message of the error that caused CATCH to run. Inside CATCH only; NULL elsewhere.",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "nvarchar(4000)"
+    }
+   ]
+  },
+  {
+   "name": "ERROR_NUMBER",
+   "category": "Error handling",
+   "description": "Number of that error. Inside CATCH only; NULL elsewhere.",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "int"
+    }
+   ]
+  },
+  {
+   "name": "ERROR_SEVERITY",
+   "category": "Error handling",
+   "description": "Severity of that error. Inside CATCH only; NULL elsewhere.",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "int"
+    }
+   ]
+  },
+  {
+   "name": "ERROR_STATE",
+   "category": "Error handling",
+   "description": "State of that error. Inside CATCH only; NULL elsewhere.",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "int"
+    }
+   ]
+  },
+  {
+   "name": "ERROR_LINE",
+   "category": "Error handling",
+   "description": "Line number of that error. Inside CATCH only; NULL elsewhere.",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "int"
+    }
+   ]
+  },
+  {
+   "name": "ERROR_PROCEDURE",
+   "category": "Error handling",
+   "description": "Module where that error occurred. Inside CATCH only; NULL elsewhere.",
+   "signatures": [
+    {
+     "parameters": [],
+     "returns": "nvarchar(128)"
+    }
+   ]
+  }
+ ]
+}

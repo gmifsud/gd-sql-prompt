@@ -20,14 +20,16 @@ public sealed class LanguageServer : IDisposable
     private readonly IFormattingService formatting;
     private readonly IDiagnosticService diagnostics;
     private readonly DocumentConnections? connections;
+    private readonly ISignatureHelpService? signatures;
     private readonly DocumentStore _documents = new();
     private readonly ConcurrentDictionary<string, int> _analysisGeneration = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _publishing = new(1, 1);
     private readonly TaskCompletionSource<int> _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _shutdownRequested;
 
-    public LanguageServer(ICompletionService completion, IFormattingService formatting, IDiagnosticService diagnostics, DocumentConnections? connections = null)
+    public LanguageServer(ICompletionService completion, IFormattingService formatting, IDiagnosticService diagnostics, DocumentConnections? connections = null, ISignatureHelpService? signatures = null)
     {
+        this.signatures = signatures;
         this.completion = completion;
         this.formatting = formatting;
         this.diagnostics = diagnostics;
@@ -61,6 +63,7 @@ public sealed class LanguageServer : IDisposable
         {
             textDocumentSync = TextDocumentSyncKind.Full,
             completionProvider = new { triggerCharacters = new[] { "@", "." } },
+            signatureHelpProvider = new { triggerCharacters = new[] { "(", "," }, retriggerCharacters = new[] { " " } },
             documentFormattingProvider = true,
             documentRangeFormattingProvider = true,
         },
@@ -160,6 +163,30 @@ public sealed class LanguageServer : IDisposable
                 i.InsertText,
                 i.InsertText is null ? null : i.Kind == CompletionItemKind.Snippet ? 2 : 1,
                 i.Documentation))]);
+    }
+
+    /// <summary>CMP-005: the signature of the call around the caret; null outside a known call.</summary>
+    [JsonRpcMethod("textDocument/signatureHelp", UseSingleObjectParameterDeserialization = true)]
+    public async Task<LspSignatureHelp?> SignatureHelpAsync(CompletionParams parameters, CancellationToken cancellationToken)
+    {
+        if (signatures is null || !_documents.TryGet(parameters.TextDocument.Uri, out var snapshot))
+        {
+            return null;
+        }
+
+        var offset = new LineMap(snapshot.Text).GetOffset(ToLinePosition(parameters.Position));
+        if (await signatures.GetSignatureHelpAsync(snapshot, offset, cancellationToken).ConfigureAwait(false) is not { } help)
+        {
+            return null;
+        }
+
+        return new LspSignatureHelp(
+            [.. help.Signatures.Select(s => new LspSignatureInformation(
+                s.Label,
+                s.Documentation,
+                [.. s.Parameters.Select(p => new LspParameterInformation([p.Start, p.Start + p.Length], p.Documentation))]))],
+            help.ActiveSignature,
+            help.ActiveParameter);
     }
 
     [JsonRpcMethod("textDocument/formatting", UseSingleObjectParameterDeserialization = true)]

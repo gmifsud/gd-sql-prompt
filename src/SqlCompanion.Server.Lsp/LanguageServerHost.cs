@@ -34,7 +34,8 @@ public static class LanguageServerHost
             new SnippetCompletionService(new SchemaCompletionService(connections, relationships), snippets ?? new SnippetLibrary([])),
             new SqlFormattingService(StyleProfile.Default),
             new CompositeDiagnosticService(new SyntaxDiagnosticService(), new ResolutionDiagnosticService(connections)),
-            connections);
+            connections,
+            new SignatureHelpService(connections));
 
         var rpc = new JsonRpc(new HeaderDelimitedMessageHandler(sending, receiving, CreateFormatter()))
         {

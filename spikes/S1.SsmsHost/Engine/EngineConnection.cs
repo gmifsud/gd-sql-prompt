@@ -69,6 +69,57 @@ public sealed class EngineCompletionItem
     public string? Detail { get; }
 }
 
+/// <summary>One parameter of an <see cref="EngineSignature"/>: where its text is in the label.</summary>
+public sealed class EngineSignatureParameter
+{
+    public EngineSignatureParameter(int start, int length, string? documentation)
+    {
+        Start = start;
+        Length = length;
+        Documentation = documentation;
+    }
+
+    public int Start { get; }
+
+    public int Length { get; }
+
+    public string? Documentation { get; }
+}
+
+/// <summary>One overload of the call around the caret (CMP-005).</summary>
+public sealed class EngineSignature
+{
+    public EngineSignature(string label, string? documentation, IReadOnlyList<EngineSignatureParameter> parameters)
+    {
+        Label = label;
+        Documentation = documentation;
+        Parameters = parameters;
+    }
+
+    public string Label { get; }
+
+    public string? Documentation { get; }
+
+    public IReadOnlyList<EngineSignatureParameter> Parameters { get; }
+}
+
+/// <summary>The engine's <c>textDocument/signatureHelp</c> answer: overloads, the one that fits, the argument being typed.</summary>
+public sealed class EngineSignatureHelp
+{
+    public EngineSignatureHelp(IReadOnlyList<EngineSignature> signatures, int activeSignature, int activeParameter)
+    {
+        Signatures = signatures;
+        ActiveSignature = activeSignature;
+        ActiveParameter = activeParameter;
+    }
+
+    public IReadOnlyList<EngineSignature> Signatures { get; }
+
+    public int ActiveSignature { get; }
+
+    public int ActiveParameter { get; }
+}
+
 /// <summary>Text of a document at one moment, plus an opaque host object (the editor snapshot) to map results back.</summary>
 /// <summary>A query window's connection as the host reports it; sent to the engine as <c>sqlwc/setConnection</c>.</summary>
 public sealed class EngineQueryConnection : IEquatable<EngineQueryConnection>
@@ -796,6 +847,65 @@ public sealed class EngineConnection : IDisposable
         catch (Exception exception) when (exception is OperationCanceledException or ConnectionLostException or ObjectDisposedException or RemoteInvocationException or System.IO.IOException)
         {
             return Array.Empty<EngineCompletionItem>();
+        }
+    }
+
+    /// <summary>
+    /// Requests the signature of the call around a zero-based line/character (CMP-005), after flushing pending edits
+    /// as <see cref="CompleteAsync"/> does. Null outside a known call, or when the engine is unavailable.
+    /// </summary>
+    public async Task<EngineSignatureHelp?> GetSignatureHelpAsync(string uri, int line, int character, CancellationToken cancellationToken)
+    {
+        OpenDocument? document;
+        JsonRpc? rpc;
+        Task ready;
+        lock (_gate)
+        {
+            _documents.TryGetValue(uri, out document);
+            (rpc, ready) = (_rpc, _ready);
+        }
+
+        if (document is null || rpc is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            if (document.Dirty)
+            {
+                document.Debounce?.Change(Timeout.Infinite, Timeout.Infinite);
+                await SendChangeAsync(document).ConfigureAwait(false);
+            }
+
+            await ready.ConfigureAwait(false);
+            var result = await rpc.InvokeWithParameterObjectAsync<JToken>(
+                "textDocument/signatureHelp",
+                new { textDocument = new { uri }, position = new { line, character } },
+                cancellationToken).ConfigureAwait(false);
+            if (result is not JObject help || help["signatures"] is not JArray { Count: > 0 } signatures)
+            {
+                return null;
+            }
+
+            var parsed = signatures
+                .Select(s => new EngineSignature(
+                    s.Value<string>("label") ?? string.Empty,
+                    s.Value<string>("documentation"),
+                    (s["parameters"] as JArray ?? new JArray())
+                        .Select(p => p["label"] is JArray { Count: 2 } offsets
+                            ? new EngineSignatureParameter(offsets[0].Value<int>(), offsets[1].Value<int>() - offsets[0].Value<int>(), p.Value<string>("documentation"))
+                            : null)
+                        .Where(p => p is not null)
+                        .Select(p => p!)
+                        .ToList()))
+                .ToList();
+            var active = Math.Max(0, Math.Min(help.Value<int?>("activeSignature") ?? 0, parsed.Count - 1));
+            return new EngineSignatureHelp(parsed, active, help.Value<int?>("activeParameter") ?? 0);
+        }
+        catch (Exception exception) when (exception is OperationCanceledException or ConnectionLostException or ObjectDisposedException or RemoteInvocationException or System.IO.IOException)
+        {
+            return null;
         }
     }
 

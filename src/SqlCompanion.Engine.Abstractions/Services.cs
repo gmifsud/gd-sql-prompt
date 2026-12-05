@@ -63,6 +63,21 @@ public interface IFormattingService
     ValueTask<ImmutableArray<TextEdit>> FormatAsync(DocumentSnapshot document, TextSpan? range, FormattingOptions? options, CancellationToken cancellationToken);
 }
 
+/// <summary>One parameter of a signature: where its text is in the signature's label.</summary>
+public sealed record SignatureParameter(int Start, int Length, string? Documentation);
+
+/// <summary>One overload: <c>DATEADD(datepart, number, date) → type of date</c>.</summary>
+public sealed record SignatureInfo(string Label, string? Documentation, ImmutableArray<SignatureParameter> Parameters);
+
+/// <summary>The call around the caret (CMP-005): its overloads, the one that fits, and the argument being typed.</summary>
+public sealed record SignatureHelp(ImmutableArray<SignatureInfo> Signatures, int ActiveSignature, int ActiveParameter);
+
+public interface ISignatureHelpService
+{
+    /// <summary>Null when the caret is not inside a known function call or procedure execution.</summary>
+    ValueTask<SignatureHelp?> GetSignatureHelpAsync(DocumentSnapshot document, int position, CancellationToken cancellationToken);
+}
+
 public interface ICompletionService
 {
     ValueTask<CompletionResult> GetCompletionsAsync(DocumentSnapshot document, int position, CancellationToken cancellationToken);

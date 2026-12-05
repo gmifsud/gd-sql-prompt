@@ -40,6 +40,7 @@ public sealed class LanguageServerTests : IAsyncDisposable
         Assert.Equal(1, capabilities.GetProperty("textDocumentSync").GetInt32());
         Assert.True(capabilities.GetProperty("documentFormattingProvider").GetBoolean());
         Assert.Contains("@", capabilities.GetProperty("completionProvider").GetProperty("triggerCharacters").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(["(", ","], capabilities.GetProperty("signatureHelpProvider").GetProperty("triggerCharacters").EnumerateArray().Select(e => e.GetString()));
     }
 
     [Fact]
@@ -76,6 +77,29 @@ public sealed class LanguageServerTests : IAsyncDisposable
             Ct);
 
         Assert.Contains(list.Items, i => i.Label == "SELECT" && i.Kind == 14);
+    }
+
+    [Fact]
+    public async Task SignatureHelp_ReturnsTheCallsSignature_WithParameterOffsets_OrNull()
+    {
+        await InitializeAsync();
+        await OpenAsync("SELECT LEFT(Name, ", version: 1);
+        await _sink.NextAsync(Ct);
+
+        var help = await _client.InvokeWithParameterObjectAsync<LspSignatureHelp?>(
+            "textDocument/signatureHelp",
+            new { textDocument = new { uri = Uri }, position = new { line = 0, character = 18 } },
+            Ct);
+        var none = await _client.InvokeWithParameterObjectAsync<LspSignatureHelp?>(
+            "textDocument/signatureHelp",
+            new { textDocument = new { uri = Uri }, position = new { line = 0, character = 6 } },
+            Ct);
+
+        var signature = Assert.Single(help!.Signatures);
+        Assert.Equal("LEFT(string, length) → varchar or nvarchar", signature.Label);
+        Assert.Equal(1, help.ActiveParameter);
+        Assert.Equal([13, 19], signature.Parameters[1].Label); // "length"
+        Assert.Null(none);
     }
 
     [Fact]

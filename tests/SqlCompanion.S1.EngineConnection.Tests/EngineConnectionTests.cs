@@ -149,6 +149,26 @@ public sealed class EngineConnectionTests : IDisposable
     }
 
     [Fact]
+    public async Task SignatureHelp_FlushesEdits_AndCarriesParameterOffsets()
+    {
+        _text = "SELECT 1;";
+        _engine.Open(Uri, Capture);
+        Next();
+
+        _text = "SELECT DATEADD(day, ";
+        _engine.Change(Uri);
+        var help = await _engine.GetSignatureHelpAsync(Uri, line: 0, character: 20, TestContext.Current.CancellationToken);
+        var none = await _engine.GetSignatureHelpAsync(Uri, line: 0, character: 3, TestContext.Current.CancellationToken);
+
+        var signature = Assert.Single(help!.Signatures);
+        Assert.Equal("DATEADD(datepart, number, date) → type of date", signature.Label);
+        Assert.Equal(1, help.ActiveParameter);
+        var number = signature.Parameters[help.ActiveParameter];
+        Assert.Equal("number", signature.Label.Substring(number.Start, number.Length));
+        Assert.Null(none);
+    }
+
+    [Fact]
     public async Task Completion_InsideAStringLiteral_IsEmpty()
     {
         _text = "SELECT 'abc";
