@@ -106,7 +106,7 @@ internal sealed class CompletionSource : IAsyncCompletionSource
                 var item = new CompletionItem(
                     displayText: i.Label,
                     source: this,
-                    icon: i.IsSnippet ? SnippetIcon : IconFor(i.Kind),
+                    icon: IconFor(i.Kind), // 15 is a snippet; a procedure with its template (CMP-006) keeps its own icon
                     filters: ImmutableArray<CompletionFilter>.Empty,
                     suffix: i.Detail ?? Suffix,
                     insertText: i.IsSnippet ? i.Label : i.InsertText ?? i.Label, // a snippet is expanded on commit, not inserted

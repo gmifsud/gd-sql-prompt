@@ -38,7 +38,14 @@ public enum CompletionItemKind
 /// <param name="InsertText">Text to insert instead of the label; for <see cref="CompletionItemKind.Snippet"/>, a template in
 /// the LSP snippet syntax.</param>
 /// <param name="Documentation">Longer help, e.g. a snippet's preview.</param>
-public sealed record CompletionItem(string Label, CompletionItemKind Kind, string? Detail = null, string? InsertText = null, string? Documentation = null);
+public sealed record CompletionItem(string Label, CompletionItemKind Kind, string? Detail = null, string? InsertText = null, string? Documentation = null)
+{
+    /// <summary>
+    /// <see cref="InsertText"/> is in the LSP snippet syntax although the item is not a <see cref="CompletionItemKind.Snippet"/>
+    /// (a procedure's execution template, CMP-006).
+    /// </summary>
+    public bool InsertTextIsSnippet { get; init; }
+}
 
 /// <param name="Items">Candidate completions.</param>
 /// <param name="IsIncomplete">True when the host should re-query as the user keeps typing.</param>

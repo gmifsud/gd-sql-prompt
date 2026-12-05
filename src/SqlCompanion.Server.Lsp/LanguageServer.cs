@@ -165,7 +165,7 @@ public sealed class LanguageServer : IDisposable
                 ToLspKind(i.Kind),
                 i.Detail,
                 i.InsertText,
-                i.InsertText is null ? null : i.Kind == CompletionItemKind.Snippet ? 2 : 1,
+                i.InsertText is null ? null : i.Kind == CompletionItemKind.Snippet || i.InsertTextIsSnippet ? 2 : 1,
                 i.Documentation))]);
     }
 

@@ -35,7 +35,7 @@ public sealed class CatalogueTests : IAsyncDisposable
         await SetConnectionAsync("windows");
 
         var status = await WaitForStateAsync("ready");
-        Assert.Equal((".\\SQL2025", "Shop", 2, "Complete"), (status.Server, status.Database, status.Objects, status.Completeness));
+        Assert.Equal((".\\SQL2025", "Shop", 3, "Complete"), (status.Server, status.Database, status.Objects, status.Completeness));
 
         var tables = await CompleteAsync(line: 1, character: 14);
         Assert.Contains(tables.Items, i => i.Label == "Customer" && i.Kind == 22 /* Struct */);
@@ -84,6 +84,19 @@ public sealed class CatalogueTests : IAsyncDisposable
 
         var orders = Assert.Single(joins);
         Assert.Equal(("Orders", "Orders AS o ON o.CustomerId = c.Id", 1), (orders.Label, orders.InsertText, orders.InsertTextFormat));
+    }
+
+    [Fact]
+    public async Task ProcedureTemplates_ReachTheClient_AsSnippetsOfKindProcedure()
+    {
+        await OpenAsync("EXEC ");
+        await SetConnectionAsync("windows");
+        await WaitForStateAsync("ready");
+
+        var procedure = Assert.Single((await CompleteAsync(0, 5)).Items, i => i.Label == "GetOrders");
+
+        Assert.Equal((2 /* Method: procedure */, 2 /* snippet format */), (procedure.Kind, procedure.InsertTextFormat));
+        Assert.Equal("GetOrders\n    @CustomerId = ${1:NULL}$0 -- int", procedure.InsertText);
     }
 
     [Fact]
@@ -241,6 +254,7 @@ public sealed class CatalogueTests : IAsyncDisposable
                 [
                     new DbObject(1, "dbo", "Customer", DbObjectKind.Table) { Columns = [new DbColumn("Id", "int", false, 1), new DbColumn("Name", "nvarchar(100)", false, 2)] },
                     new DbObject(2, "dbo", "Orders", DbObjectKind.Table) { Columns = [new DbColumn("Id", "int", false, 1), new DbColumn("CustomerId", "int", false, 2)] },
+                    new DbObject(3, "dbo", "GetOrders", DbObjectKind.Procedure) { Parameters = [new DbParameter("@CustomerId", "int", 1, false, false)] },
                 ],
                 [new DbForeignKey("FK_Orders_Customer", 2, 1, ["CustomerId"], ["Id"])],
                 []);
