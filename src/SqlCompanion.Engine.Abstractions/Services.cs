@@ -27,6 +27,9 @@ public enum CompletionItemKind
 
     /// <summary>A join condition or a joined table with its condition (CMP-008).</summary>
     Join,
+
+    /// <summary>A database on the server, for three-part names.</summary>
+    Database,
 }
 
 /// <param name="Label">What is shown and filtered on.</param>

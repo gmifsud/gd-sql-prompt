@@ -47,6 +47,7 @@ internal sealed class CompletionSource : IAsyncCompletionSource
     private static readonly ImageElement RoutineIcon = new(new ImageId(KnownMonikers.Method.Guid, KnownMonikers.Method.Id), "Routine");
     private static readonly ImageElement SchemaIcon = new(new ImageId(KnownMonikers.Namespace.Guid, KnownMonikers.Namespace.Id), "Schema");
     private static readonly ImageElement SnippetIcon = new(new ImageId(KnownMonikers.Snippet.Guid, KnownMonikers.Snippet.Id), "Snippet");
+    private static readonly ImageElement DatabaseIcon = new(new ImageId(KnownMonikers.Database.Guid, KnownMonikers.Database.Id), "Database");
     private static readonly ImageElement JoinIcon = new(new ImageId(KnownMonikers.Link.Guid, KnownMonikers.Link.Id), "Join");
 
     /// <summary>The engine's item, kept on the editor's item for commit (snippet template) and description.</summary>
@@ -137,6 +138,7 @@ internal sealed class CompletionSource : IAsyncCompletionSource
         9 => SchemaIcon,
         15 => SnippetIcon,
         18 => JoinIcon,
+        19 => DatabaseIcon,
         _ => KeywordIcon,
     };
 
@@ -147,7 +149,7 @@ internal sealed class CompletionSource : IAsyncCompletionSource
         5 => "0",
         6 => "1",
         7 or 22 or 2 or 3 => "2",
-        9 => "3",
+        9 or 19 => "3",
         15 => "4",
         _ => "5",
     };

@@ -160,6 +160,52 @@ public sealed class DocumentConnections : ICatalogueSource, IDisposable
         return Cache.TryGet(entry.Key);
     }
 
+    /// <summary>How long a completion request waits for another database's first catalogue.</summary>
+    internal static TimeSpan OtherDatabaseWait { get; set; } = TimeSpan.FromSeconds(1.5);
+
+    public CatalogueSnapshot? GetCatalogue(string documentUri, string database) =>
+        OtherDatabaseKey(documentUri, database) is { } key ? Load(key) : null;
+
+    public async ValueTask<CatalogueSnapshot?> WaitForCatalogueAsync(string documentUri, string database, CancellationToken cancellationToken)
+    {
+        if (OtherDatabaseKey(documentUri, database) is not { } key)
+        {
+            return null;
+        }
+
+        if (Load(key) is { } loaded)
+        {
+            return loaded;
+        }
+
+        // Objects are published before columns, so a short wait usually gives at least the object names.
+        var deadline = DateTime.UtcNow + OtherDatabaseWait;
+        while (DateTime.UtcNow < deadline && Cache.TryGet(key) is null && Cache.GetStatus(key).LastError is null)
+        {
+            await Task.Delay(50, cancellationToken).ConfigureAwait(false);
+        }
+
+        return Cache.TryGet(key);
+    }
+
+    /// <summary>The document's server and login with another database the login can use; null for any other name.</summary>
+    private ConnectionKey? OtherDatabaseKey(string documentUri, string database)
+    {
+        if (!_documents.TryGetValue(documentUri, out var entry) || entry.Key is not { } key || Cache.TryGet(key) is not { } current)
+        {
+            return null;
+        }
+
+        var listed = current.Databases.FirstOrDefault(d => string.Equals(d, database, StringComparison.OrdinalIgnoreCase));
+        return listed is null ? null : key with { Database = listed };
+    }
+
+    private CatalogueSnapshot? Load(ConnectionKey key)
+    {
+        Nudge(key);
+        return Cache.TryGet(key);
+    }
+
     public LspCatalogueStatus Status(string documentUri)
     {
         if (!_documents.TryGetValue(documentUri, out var entry))

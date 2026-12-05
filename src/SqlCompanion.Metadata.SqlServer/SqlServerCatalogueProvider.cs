@@ -30,6 +30,9 @@ public sealed class SqlServerCatalogueProvider : ICatalogueProvider
 
     private const string SchemasSql = "SELECT s.name FROM sys.schemas AS s;";
 
+    /// <summary>Online databases the login can use: what a three-part name can reach.</summary>
+    internal const string DatabasesSql = "SELECT d.name FROM sys.databases AS d WHERE d.state = 0 AND HAS_DBACCESS(d.name) = 1 ORDER BY d.name;";
+
     private const string TypesSql = "SELECT t.user_type_id, t.name, t.is_user_defined FROM sys.types AS t;";
 
     private const string ObjectsSql = """
@@ -145,6 +148,10 @@ public sealed class SqlServerCatalogueProvider : ICatalogueProvider
             var schemas = ImmutableArray.CreateBuilder<string>();
             await ReadAsync(db, "schemas", SchemasSql, r => schemas.Add(r.GetString(0)), warnings, cancellationToken).ConfigureAwait(false);
 
+            var databases = ImmutableArray.CreateBuilder<string>();
+            await ReadAsync(db, "databases", DatabasesSql, r => databases.Add(r.GetString(0)), warnings, cancellationToken).ConfigureAwait(false);
+            var databaseList = databases.ToImmutable();
+
             var types = new Dictionary<int, (string Name, bool UserDefined)>();
             await ReadAsync(db, "types", TypesSql, r => types[Int(r, 0)] = (r.GetString(1), r.GetBoolean(2)), warnings, cancellationToken).ConfigureAwait(false);
 
@@ -239,7 +246,8 @@ public sealed class SqlServerCatalogueProvider : ICatalogueProvider
 
             CatalogueSnapshot Snapshot(CatalogueCompleteness completeness, ImmutableArray<DbObject> items, ImmutableArray<DbForeignKey> keys, ImmutableArray<string> notes) =>
                 new(connection, token, _time.GetUtcNow(), completeness, caseSensitive, defaultSchema, schemaList,
-                    [.. items.OrderBy(o => o.Schema, StringComparer.Ordinal).ThenBy(o => o.Name, StringComparer.Ordinal)], keys, notes);
+                    [.. items.OrderBy(o => o.Schema, StringComparer.Ordinal).ThenBy(o => o.Name, StringComparer.Ordinal)], keys, notes)
+                { Databases = databaseList };
         }
     }
 

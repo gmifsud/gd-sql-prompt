@@ -31,6 +31,7 @@ public sealed class SqliteCatalogueStoreTests : IDisposable
         Assert.Equal(CatalogueCompleteness.Complete, loaded.Completeness);
         Assert.Equal((saved.StalenessToken, saved.LoadedAt, saved.IsCaseSensitive, saved.DefaultSchema), (loaded.StalenessToken, loaded.LoadedAt, loaded.IsCaseSensitive, loaded.DefaultSchema));
         Assert.Equal(saved.Schemas, loaded.Schemas);
+        Assert.Equal(saved.Databases, loaded.Databases);
         Assert.Equal(saved.Warnings, loaded.Warnings);
         Assert.Equal(saved.Objects.Length, loaded.Objects.Length);
         foreach (var (expected, actual) in saved.Objects.Zip(loaded.Objects))
@@ -237,7 +238,10 @@ public sealed class SqliteCatalogueStoreTests : IDisposable
                 new DbObject(5, "dbo", "Orders", DbObjectKind.Synonym) { SynonymTarget = "[sales].[Order]" },
             ],
             [new DbForeignKey("FK_Order_Customer", 2, 1, ["CustomerId"], ["Id"])],
-            ["permissions: sys.sql_modules"]);
+            ["permissions: sys.sql_modules"])
+        {
+            Databases = ["master", "Shop", "Warehouse"],
+        };
 
     private SqliteCatalogueStore Store() => new(StorePath, _log.Enqueue);
 

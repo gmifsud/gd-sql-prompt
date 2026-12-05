@@ -152,6 +152,12 @@ public sealed class CatalogueSnapshot
 
     public ImmutableArray<string> Schemas { get; }
 
+    /// <summary>
+    /// Online databases on the server that the login can use (<c>HAS_DBACCESS</c>), for three-part names. Read with the
+    /// rest of the catalogue: a database created later appears at the next reload.
+    /// </summary>
+    public ImmutableArray<string> Databases { get; init; } = [];
+
     /// <summary>Accessible objects. Objects the login cannot see are absent, not errors.</summary>
     public ImmutableArray<DbObject> Objects { get; }
 
@@ -186,6 +192,7 @@ public sealed class CatalogueSnapshot
         IsCaseSensitive = unverified.IsCaseSensitive;
         DefaultSchema = unverified.DefaultSchema;
         Schemas = unverified.Schemas;
+        Databases = unverified.Databases;
         Objects = unverified.Objects;
         ForeignKeys = unverified.ForeignKeys;
         Warnings = unverified.Warnings;

@@ -8,6 +8,16 @@ namespace SqlCompanion.Engine.Binding;
 public interface ICatalogueSource
 {
     CatalogueSnapshot? GetCatalogue(string documentUri);
+
+    /// <summary>
+    /// Another database on the document's server, reached with the same login (three-part names). Null until loaded;
+    /// asking starts the load. Only names in the document catalogue's <see cref="CatalogueSnapshot.Databases"/> count.
+    /// </summary>
+    CatalogueSnapshot? GetCatalogue(string documentUri, string database) => null;
+
+    /// <summary>As <see cref="GetCatalogue(string, string)"/>, waiting briefly for a first load (its objects, at least).</summary>
+    ValueTask<CatalogueSnapshot?> WaitForCatalogueAsync(string documentUri, string database, CancellationToken cancellationToken) =>
+        ValueTask.FromResult(GetCatalogue(documentUri, database));
 }
 
 /// <summary>
@@ -44,13 +54,25 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues, Relatio
         // Without a connection the binder still knows what the document declares: CTEs, derived tables, table variables, temp tables.
         var catalogue = catalogues.GetCatalogue(document.Uri);
         var tree = SyntaxTree.ParseShared(document.Text);
-        var binder = new ScopeBinder(tree, catalogue);
+        var binder = new ScopeBinder(tree, catalogue, otherDatabase: database => catalogues.GetCatalogue(document.Uri, database));
         var context = CompletionContextResolver.Resolve(tree, position);
         var incomplete = catalogue is { Completeness: not CatalogueCompleteness.Complete };
         var stale = catalogue is { IsVerified: false }; // from the local store, not yet confirmed by the server (CMP-014)
         var qualifier = QualifierBefore(tree, position);
         if (qualifier is not null)
         {
+            var other = OtherDatabase(catalogue, qualifier, binder, context, position) is { } database
+                ? (Name: database, Catalogue: await catalogues.WaitForCatalogueAsync(document.Uri, database, cancellationToken).ConfigureAwait(false))
+                : default;
+            if (other.Name is not null)
+            {
+                Func<DbObject, bool> filter = IsAfterExec(tree, position) ? o => o.Kind == DbObjectKind.Procedure
+                    : context.Clause == CompletionClause.TableReference ? IsRowSource
+                    : _ => true;
+                var remote = InOtherDatabase(other.Catalogue, qualifier, filter);
+                return new CompletionResult(remote, IsIncomplete: other.Catalogue is not { Completeness: CatalogueCompleteness.Complete }, stale);
+            }
+
             return new CompletionResult(Qualified(catalogue, binder, context, qualifier, position), incomplete, stale);
         }
 
@@ -61,12 +83,18 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues, Relatio
             items.AddRange(JoinSuggestions.At(tree, position, catalogue, relationships?.For(catalogue) ?? []));
         }
 
-        if (IsAfterExec(tree, position))
+        if (IsAfterUse(tree, position))
+        {
+            items.AddRange(Databases(catalogue));
+        }
+        else if (IsAfterExec(tree, position))
         {
             items.AddRange(catalogue is null ? [] : Objects(catalogue, o => o.Kind == DbObjectKind.Procedure));
+            items.AddRange(Databases(catalogue));
         }
         else if (context.Clause == CompletionClause.TableReference)
         {
+            items.AddRange(Databases(catalogue));
             items.AddRange(binder.CteNamesAt(position).Select(n => new CompletionItem(Quote(n), CompletionItemKind.Table, "common table expression")));
             items.AddRange(binder.TempTableNames().Select(n => new CompletionItem(n, CompletionItemKind.Table, "temp table")));
             if (catalogue is not null)
@@ -91,6 +119,67 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues, Relatio
         }
 
         return new CompletionResult([.. items, .. baseline.Items], incomplete, stale);
+    }
+
+    private static IEnumerable<CompletionItem> Databases(CatalogueSnapshot? catalogue) =>
+        catalogue is null ? [] : catalogue.Databases.Select(d => new CompletionItem(Quote(d), CompletionItemKind.Database, "database"));
+
+    /// <summary>
+    /// <c>Db.▌</c> or <c>Db.schema.▌</c> naming another database the login can use (not an alias, a schema or the
+    /// connected database, which the ordinary paths handle).
+    /// </summary>
+    private static string? OtherDatabase(CatalogueSnapshot? catalogue, IReadOnlyList<string> qualifier, ScopeBinder binder, CompletionContext context, int position)
+    {
+        if (catalogue is null || qualifier.Count > 2)
+        {
+            return null;
+        }
+
+        var first = qualifier[0];
+        var database = catalogue.Databases.FirstOrDefault(d => string.Equals(d, first, StringComparison.OrdinalIgnoreCase));
+        if (database is null || string.Equals(database, catalogue.Connection.Database, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        if (qualifier.Count == 1
+            && (catalogue.Schemas.Any(s => string.Equals(s, first, StringComparison.OrdinalIgnoreCase))
+                || binder.VisibleSources(context).Any(s => string.Equals(s.ExposedName, first, StringComparison.OrdinalIgnoreCase) && !(position >= s.Span.Start && position <= s.Span.End))))
+        {
+            return null; // an alias or schema of the same name wins, as in SQL Server
+        }
+
+        return database;
+    }
+
+    /// <summary><c>Db.▌</c>: that database's schemas; <c>Db.schema.▌</c>: its objects that fit the position.</summary>
+    private static ImmutableArray<CompletionItem> InOtherDatabase(CatalogueSnapshot? other, IReadOnlyList<string> qualifier, Func<DbObject, bool> filter)
+    {
+        if (other is null)
+        {
+            return []; // still loading: the result is marked incomplete
+        }
+
+        if (qualifier.Count == 1)
+        {
+            return [.. other.Schemas.Select(s => new CompletionItem(Quote(s), CompletionItemKind.Schema, $"schema in {other.Connection.Database}"))];
+        }
+
+        return [.. other.Objects
+            .Where(o => string.Equals(o.Schema, qualifier[1], StringComparison.OrdinalIgnoreCase) && filter(o))
+            .Select(o => Object(o, qualified: false))];
+    }
+
+    /// <summary>The database a three-part descriptor (<c>name:db.schema.t</c>) names, when it is not the connected one.</summary>
+    internal static string? OtherDatabaseOf(CatalogueSnapshot? catalogue, string descriptor)
+    {
+        if (!descriptor.StartsWith("name:", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var parts = descriptor["name:".Length..].Split('.');
+        return parts.Length == 3 && !string.Equals(parts[0], catalogue?.Connection.Database, StringComparison.OrdinalIgnoreCase) ? parts[0] : null;
     }
 
     private static ImmutableArray<CompletionItem> Qualified(
@@ -241,6 +330,18 @@ public sealed class SchemaCompletionService(ICatalogueSource catalogues, Relatio
 
     private static bool IsName(SyntaxToken token) =>
         token.Kind is SyntaxKind.IdentifierToken or SyntaxKind.QuotedIdentifierToken or SyntaxKind.KeywordToken;
+
+    private static bool IsAfterUse(SyntaxTree tree, int position)
+    {
+        var tokens = tree.Lex.Tokens;
+        var index = TokenSearch.CountBefore(tokens, position) - 1;
+        if (index >= 0 && IsName(tokens[index]) && tokens[index].Span.End == position)
+        {
+            index--; // the partial word itself
+        }
+
+        return index >= 0 && tokens[index].Text.Equals("USE", StringComparison.OrdinalIgnoreCase);
+    }
 
     private static bool IsAfterExec(SyntaxTree tree, int position)
     {

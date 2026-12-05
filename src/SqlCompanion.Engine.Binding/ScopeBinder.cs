@@ -48,6 +48,7 @@ public sealed class ScopeBinder
     private readonly HashSet<SyntaxNode> _binding = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<SourceBinding, IReadOnlyList<BoundColumn>?> _sourceColumns = [];
     private readonly bool _exact;
+    private readonly Func<string, CatalogueSnapshot?>? _otherDatabase;
     private List<(string Name, int Position, Func<IReadOnlyList<BoundColumn>?> Columns)>? _tempTables;
     private List<(string Name, int Position, IReadOnlyList<BoundColumn> Columns)>? _tableVariables;
     private (HashSet<string> Created, HashSet<string> Altered)? _definitions;
@@ -55,11 +56,14 @@ public sealed class ScopeBinder
     /// <param name="tree">The document.</param>
     /// <param name="catalogue">The connection's catalogue; null binds document-declared sources only.</param>
     /// <param name="exact">Return a column set only when it is complete (diagnostics); see the remarks.</param>
-    public ScopeBinder(SyntaxTree tree, CatalogueSnapshot? catalogue, bool exact = false)
+    /// <param name="otherDatabase">Catalogues of other databases on the server, for three-part names; null resolves them
+    /// within the connected database only (diagnostics and other exact uses).</param>
+    public ScopeBinder(SyntaxTree tree, CatalogueSnapshot? catalogue, bool exact = false, Func<string, CatalogueSnapshot?>? otherDatabase = null)
     {
         _tree = tree ?? throw new ArgumentNullException(nameof(tree));
         _catalogue = catalogue;
         _exact = exact;
+        _otherDatabase = otherDatabase;
     }
 
     /// <summary>
@@ -523,6 +527,14 @@ public sealed class ScopeBinder
 
     private IReadOnlyList<BoundColumn>? CatalogueColumns(string descriptor)
     {
+        if (!_exact && _otherDatabase is not null && SchemaCompletionService.OtherDatabaseOf(_catalogue, descriptor) is { } database)
+        {
+            // Db.schema.Table in another database: its columns, for completion only.
+            return _otherDatabase(database) is { } other && SchemaCompletionService.Lookup(other, descriptor) is { } remote
+                ? [.. remote.Columns.Select(c => new BoundColumn(c.Name, c.DataType, c.IsNullable))]
+                : null;
+        }
+
         if (_catalogue is null || SchemaCompletionService.Lookup(_catalogue, descriptor) is not { } item)
         {
             return null;

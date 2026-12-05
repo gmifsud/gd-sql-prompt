@@ -31,6 +31,8 @@ host (LSP / SSMS) ──► CatalogueCache ── EnsureFreshAsync / RefreshAsyn
 | One cache entry per `(server, database)`, keys case-insensitive | ≈ 90 ms first-load floor per database (query compilation): switching database must not reload an unchanged catalogue |
 | A catalogue section the login cannot read becomes a warning | Spec: inaccessible metadata must not prevent assistance for accessible objects |
 | A caller's cancellation ends only its own wait | Several editors may wait on one load |
+| Each load also reads the server's databases: online (`state = 0`) and `HAS_DBACCESS = 1`, one query, stored with the snapshot | Completion offers database names after `FROM`, `JOIN`, `EXEC` and `USE`; only listed databases are loaded for a three-part name, so a typo or a database the login cannot enter never opens a connection |
+| Another database's catalogue loads on demand (`db.` or `db.schema.` in completion, `db.schema.table` columns), keyed `(server, that database, login)` with the window's own credentials; a completion waits at most 1.5 s for it, then answers incomplete and is asked again | Cross-database names are common in scripts run from `master`; one cache entry per database keeps the rules above unchanged |
 
 ## Persistence
 
@@ -40,7 +42,7 @@ host (LSP / SSMS) ──► CatalogueCache ── EnsureFreshAsync / RefreshAsyn
 
 | Decision | Choice | Why |
 |---|---|---|
-| Shape | One row per `(server, database, login)` (schema 2; an older schema is replaced): format number, staleness token, times, and the snapshot as Brotli-compressed JSON | A save replaces one row atomically; a format change is a miss, never a misread. A normalised schema buys SQL queries over metadata, which nothing needs yet |
+| Shape | One row per `(server, database, login)` (schema 2; an older schema is replaced): format number (2 since the database list; an older format is a miss and reloads), staleness token, times, and the snapshot as Brotli-compressed JSON | A save replaces one row atomically; a format change is a miss, never a misread. A normalised schema buys SQL queries over metadata, which nothing needs yet |
 | Sharing | WAL mode, 10 s busy timeout | One engine process per SSMS instance, one file |
 | Trust | A stored snapshot is **unverified** (`CatalogueSnapshot.IsVerified`) until the server's staleness token matches it; then it is promoted without a reload | Completion uses it at once, marked stale (CMP-014); ANA-002 ignores it, so a table created since the last session is never reported missing |
 | Offline | An unreachable server leaves the stored snapshot serving, unverified; `sqlwc/catalogueStatus` reports `stored` | Disconnected assistance with stale context marked (CMP-014) |
@@ -65,7 +67,8 @@ indexes, 1.5 MB on disk.
 |---|---|
 | `DbParameter.HasDefault` is false for T-SQL parameters with defaults (SQL Server reports defaults only for CLR routines) | Parse `sys.sql_modules.definition` with our parser when the binder needs it |
 | No connection resolution in hosts yet | SSMS: per-document connection from S1 step 6 (F4); credentials per S5 |
-| Cross-database and linked-server names are not loaded | Binder resolves three- and four-part names on demand |
+| A database created or brought online after a load is listed only at the next reload: the staleness token covers the connected database's objects, not `sys.databases` | Add the database list to the token, or a manual refresh, if it matters in practice |
+| Linked-server (four-part) names are not loaded; three-part names are used for completion and inferred columns only, never for diagnostics or wildcard expansion | Verified other-database catalogues for exact-mode binding when needed |
 
 ## Tests
 
