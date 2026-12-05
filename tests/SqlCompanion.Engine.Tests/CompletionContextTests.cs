@@ -62,6 +62,16 @@ public sealed class CompletionContextTests
     }
 
     [Theory]
+    [InlineData("SELECT * FROM Order|", CompletionClause.TableReference)] // not ORDER BY: the start of Orders
+    [InlineData("SELECT * FROM dbo.Customers AS c JOIN Order|", CompletionClause.TableReference)]
+    [InlineData("SELECT * FROM Group|", CompletionClause.TableReference)]
+    [InlineData("SELECT * FROM t WHERE Order|", CompletionClause.Where)]
+    [InlineData("SELECT Order|\nFROM dbo.Orders", CompletionClause.SelectList)]
+    [InlineData("SELECT a FROM t GROUP BY Order|", CompletionClause.GroupBy)]
+    public void PartialWordThatStartsAClause_IsTreatedAsTheWordBeingTyped(string markedText, CompletionClause expected) =>
+        Assert.Equal(expected, Resolve(markedText).Clause);
+
+    [Theory]
     [InlineData("SELECT|* FROM t", CompletionClause.SelectList)]
     [InlineData("SELECT a FROM t WHERE a IN|(1, 2)", CompletionClause.Where)]
     public void CompleteKeywordAtCaret_IsNotTreatedAsPartialWord(string markedText, CompletionClause expected) =>

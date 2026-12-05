@@ -79,8 +79,9 @@ public static class CompletionContextResolver
         ArgumentNullException.ThrowIfNull(tree);
 
         // A half-typed word can collide with a keyword: `SELECT @Id = Use▌` is the start of UserId, not a USE
-        // statement. When a keyword ending at the caret sits where an operand is expected and has split the
-        // statement, re-parse with it as a same-length identifier (offsets unchanged).
+        // statement; `FROM Order▌` is the start of Orders, not an ORDER BY clause. When a keyword ending at the caret
+        // sits where an operand is expected and has opened a statement or clause of its own, re-parse with it as a
+        // same-length identifier (offsets unchanged).
         if (KeywordSplittingStatementAt(tree.Root, position) is { } keyword)
         {
             var text = string.Concat(tree.Text.AsSpan(0, keyword.Position), new string('_', keyword.Text.Length), tree.Text.AsSpan(keyword.Span.End));
@@ -112,9 +113,9 @@ public static class CompletionContextResolver
             if (token.Kind == SyntaxKind.KeywordToken && token.Span.End == position && token.Span.Length > 0)
             {
                 var operandExpected = previous is not null && IsContinuation(previous);
-                var startsStatement = root.DescendantNodes().Any(n =>
-                    ReferenceEquals(n.FirstToken, token) && n.Kind.ToString().EndsWith("Statement", StringComparison.Ordinal));
-                return operandExpected && startsStatement ? token : null;
+                var startsConstruct = operandExpected && root.DescendantNodes().Any(n =>
+                    ReferenceEquals(n.FirstToken, token) && (n.Kind.ToString().EndsWith("Statement", StringComparison.Ordinal) || IsClause(n.Kind)));
+                return startsConstruct ? token : null;
             }
 
             if (token.Span.Start > position)
@@ -145,6 +146,9 @@ public static class CompletionContextResolver
 
         return map;
     }
+
+    /// <summary>Clauses a keyword typed as the start of a name can open (<c>ORDER</c>, <c>GROUP</c>, <c>WHERE</c>, …).</summary>
+    private static bool IsClause(SyntaxKind kind) => kind.ToString().EndsWith("Clause", StringComparison.Ordinal);
 
     private static bool IsContinuation(SyntaxToken token) => token.Kind switch
     {

@@ -24,6 +24,7 @@ public sealed class AliasTests : IDisposable
     [Theory]
     [InlineData("SELECT * FROM Cust|", "Customers", "Customers AS c")]
     [InlineData("SELECT * FROM dbo.Customers AS c JOIN Ord|", "OrderLines", "OrderLines AS ol")]
+    [InlineData("SELECT * FROM dbo.Customers AS c JOIN Order|", "OrderLines", "OrderLines AS ol")] // a keyword as partial word
     [InlineData("SELECT * FROM sales.|", "[Order Summary]", "[Order Summary] AS os")]
     [InlineData("SELECT * FROM |", "sales.[Order Summary]", "sales.[Order Summary] AS os")]
     [InlineData("SELECT * FROM |", "AuditSummary", "AuditSummary AS as2")] // AS is reserved

@@ -45,18 +45,24 @@ The binder found a scope's ancestors by the scope's start offset; two statements
 offset, so the earlier statement became an "outer scope" of the next — its aliases blocked new ones, and its columns
 were offered in the next statement's completion. Ancestors are now found by containment of the whole span.
 
+A partial word that is a keyword (`FROM Order▌`, `JOIN Group▌`) was read as the clause it opens (`ORDER BY`), so
+no tables were offered. The resolver already re-parsed such a word as an identifier when it opened a *statement*
+(`SELECT @Id = Use▌`); it now does so when it opens a *clause* too, still only where an operand is expected, so
+`SELECT|*` and `a IN|(1, 2)` keep their meaning. The re-parse costs one parse on the keystroke where the word equals
+the keyword: median resolve 37 ms instead of 21.5 ms on a 5,000-line script.
+
 ## Tests
 
 | Suite | Checks |
 |---|---|
 | `AliasTests` | Each site and non-site, partial words, qualified and other-schema names, collisions (scope, outer block, other statements, `UNION`), reserved words, TVFs, CTEs and temp tables, every setting, join suggestions, stems, the settings file (comments, brackets, reload, broken file) |
 | `SchemaCompletionTests` | A previous statement without a semicolon is not an outer scope |
+| `CompletionContextTests` | `Order▌`/`Group▌` as partial words after `FROM`, `JOIN`, `WHERE`, `SELECT`, `GROUP BY` resolve to the clause they are typed in |
 | `CatalogueTests` (LSP) | The alias reaches the client as plain insert text |
 
 ## Known limits
 
 | Limit | Plan |
 |---|---|
-| A partial word that is a keyword (`FROM Order▌`, `FROM Group▌`) is read as that clause, so no tables, and no alias, are offered | Fix in the completion context resolver (separate) |
 | Comma-separated `FROM a, b` gets no alias for `b` | Add the comma site if asked |
 | No settings UI | The JSON file; an SSMS options page with CMP-015 |
