@@ -60,7 +60,7 @@ internal sealed class CommitManager(IVsEditorAdaptersFactoryService adapters) : 
         {
             // SNP-003: Tab, Enter or double-click on a snippet expands it in place of the typed shortcut.
             var typed = session.ApplicableToSpan.GetSpan(buffer.CurrentSnapshot);
-            SnippetExpander.Expand(session.TextView, adapters, typed, engineItem.Label, engineItem.Detail ?? engineItem.Label, template);
+            SnippetExpander.Expand(session.TextView, adapters, typed, engineItem.Label, template);
             return new CommitResult(isHandled: true, CommitBehavior.CancelCommit);
         }
 

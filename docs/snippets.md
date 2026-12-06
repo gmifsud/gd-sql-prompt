@@ -59,7 +59,9 @@ On Tab, Enter or double-click, the extension removes the typed shortcut and hand
 engine**: it writes a Visual Studio `.snippet` file (one literal per field index, so repeated indexes stay linked;
 `$0` → `$end$`; a literal `$` doubled) to `%LOCALAPPDATA%\SqlCompanion\S1\snippets` and calls
 `IVsExpansion.InsertNamedExpansion` with the buffer's language service. Fields, linked fields and Tab navigation then
-behave as SSMS's own snippets do. If SSMS refuses, the snippet is inserted with its defaults and the cursor at `$0`.
+behave as SSMS's own snippets do. The snippet is looked up in that file by an ASCII title (the shortcut), never by the
+display title, which may contain `…` or `(`. If SSMS refuses, or reports success but leaves the buffer unchanged
+(`SSMS inserted nothing`), the snippet is inserted with its defaults and the cursor at `$0`.
 *S1 diagnostics* shows the last outcome (`native` or `fallback (reason)`); the log records the outcome, never the text.
 Typing a space or another word-ending character still closes the list without expanding.
 

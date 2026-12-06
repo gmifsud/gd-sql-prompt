@@ -16,7 +16,7 @@ namespace SqlCompanion.Spikes.S1;
 /// SNP-003/004: replaces a typed shortcut with its snippet. First through SSMS's own snippet engine
 /// (<c>IVsExpansion.InsertNamedExpansion</c> with a generated <c>.snippet</c> file): editable fields, linked fields and
 /// Tab navigation as SSMS's own snippets have them. If SSMS refuses, the snippet is inserted with its defaults and the
-/// cursor at <c>$0</c>. The outcome is kept for the diagnostics dialog; snippet text is never logged.
+/// cursor at <c>$0</c> — also when SSMS reports success but inserts nothing. The outcome is kept for the diagnostics dialog; snippet text is never logged.
 /// </summary>
 internal static class SnippetExpander
 {
@@ -26,7 +26,7 @@ internal static class SnippetExpander
     /// <summary>"native", or "fallback (reason)", for the last expansion; null before the first.</summary>
     public static string? LastOutcome { get; private set; }
 
-    public static void Expand(ITextView view, IVsEditorAdaptersFactoryService adapters, SnapshotSpan typed, string shortcut, string title, string template)
+    public static void Expand(ITextView view, IVsEditorAdaptersFactoryService adapters, SnapshotSpan typed, string shortcut, string template)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
         var parts = SnippetSyntax.Parse(template);
@@ -34,7 +34,7 @@ internal static class SnippetExpander
         var start = typed.Start.Position;
         buffer.Replace(typed.TranslateTo(buffer.CurrentSnapshot, SpanTrackingMode.EdgeInclusive), string.Empty);
 
-        var refused = TryNative(view, adapters, start, shortcut, title, parts);
+        var refused = TryNative(view, adapters, start, shortcut, parts);
         if (refused is null)
         {
             Record("native");
@@ -51,7 +51,7 @@ internal static class SnippetExpander
     }
 
     /// <summary>Null when SSMS's snippet engine took it; otherwise why not.</summary>
-    private static string? TryNative(ITextView view, IVsEditorAdaptersFactoryService adapters, int position, string shortcut, string title, System.Collections.Generic.IReadOnlyList<SnippetPart> parts)
+    private static string? TryNative(ITextView view, IVsEditorAdaptersFactoryService adapters, int position, string shortcut, System.Collections.Generic.IReadOnlyList<SnippetPart> parts)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
         try
@@ -68,15 +68,24 @@ internal static class SnippetExpander
 
             ErrorHandler.ThrowOnFailure(lines.GetLanguageServiceID(out var language));
             Directory.CreateDirectory(Folder);
-            var path = Path.Combine(Folder, SafeFileName(shortcut) + ".snippet");
-            var xml = SnippetSyntax.ToVsSnippetXml(shortcut, title, string.Empty, parts).Replace("\n", "\r\n");
+            // SSMS finds the snippet in the file by title: an ASCII name, so a display title with … or ( cannot fail the lookup.
+            var name = SafeFileName(shortcut);
+            var path = Path.Combine(Folder, name + ".snippet");
+            var xml = SnippetSyntax.ToVsSnippetXml(shortcut, name, string.Empty, parts).Replace("\n", "\r\n");
             File.WriteAllText(path, xml, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
 
             var line = view.TextBuffer.CurrentSnapshot.GetLineFromPosition(position);
             var column = position - line.Start.Position;
             var span = new TextSpan { iStartLine = line.LineNumber, iStartIndex = column, iEndLine = line.LineNumber, iEndIndex = column };
-            var hr = expansion.InsertNamedExpansion(title, path, span, null, language, 0, out _);
-            return ErrorHandler.Succeeded(hr) ? null : $"InsertNamedExpansion 0x{hr:X8}";
+            var before = view.TextBuffer.CurrentSnapshot;
+            var hr = expansion.InsertNamedExpansion(name, path, span, null, language, 0, out _);
+            if (!ErrorHandler.Succeeded(hr))
+            {
+                return $"InsertNamedExpansion 0x{hr:X8}";
+            }
+
+            // Success has been reported with nothing inserted: verify, so the fallback still gives the user the text.
+            return view.TextBuffer.CurrentSnapshot.Length == before.Length ? "SSMS inserted nothing" : null;
         }
         catch (Exception exception) when (exception is COMException or InvalidCastException or IOException or UnauthorizedAccessException or ArgumentException)
         {
