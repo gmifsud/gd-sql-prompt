@@ -54,6 +54,14 @@ public sealed class SsmsHostPackage : AsyncPackage
         if (await GetServiceAsync(typeof(SComponentModel)) is IComponentModel componentModel)
         {
             CompletionProviderReport.Collect(componentModel);
+            if (await GetServiceAsync(typeof(SVsRegisterPriorityCommandTarget)) is IVsRegisterPriorityCommandTarget priorityTargets)
+            {
+                ExplicitRequestKeys.Register(this, priorityTargets, componentModel);
+            }
+            else
+            {
+                SpikeLog.Info("FAILED: priority command targets unavailable; Ctrl+Space stays with SSMS.");
+            }
         }
         else
         {
