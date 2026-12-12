@@ -1,7 +1,5 @@
 using System;
-using System.IO;
 using System.Runtime.InteropServices;
-using System.Text;
 using Microsoft.VisualStudio;
 using Microsoft.VisualStudio.Editor;
 using Microsoft.VisualStudio.Shell;
@@ -14,15 +12,13 @@ namespace SqlCompanion.Spikes.S1;
 
 /// <summary>
 /// SNP-003/004: replaces a typed shortcut with its snippet. First through SSMS's own snippet engine
-/// (<c>IVsExpansion.InsertNamedExpansion</c> with a generated <c>.snippet</c> file): editable fields, linked fields and
-/// Tab navigation as SSMS's own snippets have them. If SSMS refuses, the snippet is inserted with its defaults and the
-/// cursor at <c>$0</c> — also when SSMS reports success but inserts nothing. The outcome is kept for the diagnostics dialog; snippet text is never logged.
+/// (<c>IVsExpansion.InsertSpecificExpansion</c> with generated <c>.snippet</c> XML): editable fields, linked fields and
+/// Tab navigation as SSMS's own snippets have them (<see cref="SnippetSession"/>). If SSMS refuses, the snippet is
+/// inserted with its defaults and the cursor at <c>$0</c> — also when SSMS reports success but inserts nothing. The
+/// outcome is kept for the diagnostics dialog; snippet text is never logged.
 /// </summary>
 internal static class SnippetExpander
 {
-    private static readonly string Folder = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SqlCompanion", "S1", "snippets");
-
     /// <summary>"native", or "fallback (reason)", for the last expansion; null before the first.</summary>
     public static string? LastOutcome { get; private set; }
 
@@ -67,27 +63,29 @@ internal static class SnippetExpander
             }
 
             ErrorHandler.ThrowOnFailure(lines.GetLanguageServiceID(out var language));
-            Directory.CreateDirectory(Folder);
-            // SSMS finds the snippet in the file by title: an ASCII name, so a display title with … or ( cannot fail the lookup.
-            var name = SafeFileName(shortcut);
-            var path = Path.Combine(Folder, name + ".snippet");
-            var xml = SnippetSyntax.ToVsSnippetXml(shortcut, name, string.Empty, parts).Replace("\n", "\r\n");
-            File.WriteAllText(path, xml, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+            // The snippet goes to SSMS as XML, not as a file: InsertNamedExpansion only finds snippets in SSMS's indexed
+            // snippet folders, and for any other file passes a null template on, which throws inside SSMS.
+            var xml = SnippetSyntax.ToVsSnippetXml(shortcut, shortcut, string.Empty, parts);
+            var document = (MSXML.IXMLDOMDocument)Activator.CreateInstance(Type.GetTypeFromProgID("Msxml2.DOMDocument.6.0", throwOnError: true));
+            if (!document.loadXML(xml.Substring(xml.IndexOf("<CodeSnippets", StringComparison.Ordinal))))
+            {
+                return "snippet XML not accepted";
+            }
 
             var line = view.TextBuffer.CurrentSnapshot.GetLineFromPosition(position);
             var column = position - line.Start.Position;
             var span = new TextSpan { iStartLine = line.LineNumber, iStartIndex = column, iEndLine = line.LineNumber, iEndIndex = column };
             var before = view.TextBuffer.CurrentSnapshot;
-            var hr = expansion.InsertNamedExpansion(name, path, span, null, language, 0, out _);
+            var hr = expansion.InsertSpecificExpansion(document, span, new SnippetSession(view, NewlineOf(before)), language, null, out _);
             if (!ErrorHandler.Succeeded(hr))
             {
-                return $"InsertNamedExpansion 0x{hr:X8}";
+                return $"InsertSpecificExpansion 0x{hr:X8}";
             }
 
             // Success has been reported with nothing inserted: verify, so the fallback still gives the user the text.
             return view.TextBuffer.CurrentSnapshot.Length == before.Length ? "SSMS inserted nothing" : null;
         }
-        catch (Exception exception) when (exception is COMException or InvalidCastException or IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception exception) when (exception is COMException or InvalidCastException or ArgumentException)
         {
             return exception.GetType().Name;
         }
@@ -101,15 +99,4 @@ internal static class SnippetExpander
 
     private static string NewlineOf(ITextSnapshot snapshot) =>
         snapshot.LineCount > 1 ? snapshot.GetLineFromLineNumber(0).GetLineBreakText() is { Length: > 0 } text ? text : "\r\n" : "\r\n";
-
-    private static string SafeFileName(string shortcut)
-    {
-        var builder = new StringBuilder();
-        foreach (var character in shortcut)
-        {
-            builder.Append(char.IsLetterOrDigit(character) || character is '_' or '-' ? character : '_');
-        }
-
-        return builder.Length == 0 ? "snippet" : builder.ToString();
-    }
 }
