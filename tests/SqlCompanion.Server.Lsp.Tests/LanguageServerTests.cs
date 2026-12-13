@@ -66,6 +66,17 @@ public sealed class LanguageServerTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task UnfilteredDelete_IsPublishedAsAWarning()
+    {
+        await InitializeAsync();
+
+        await OpenAsync("DELETE FROM dbo.Customer;", version: 1);
+
+        var diagnostic = Assert.Single((await _sink.NextAsync(Ct)).Diagnostics);
+        Assert.Equal(("SQLC0301", 2), (diagnostic.Code, diagnostic.Severity));
+    }
+
+    [Fact]
     public async Task Completion_ReturnsKeywordsAtCaret()
     {
         await InitializeAsync();

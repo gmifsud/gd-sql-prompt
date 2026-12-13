@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.Text.Json;
 using SqlCompanion.Cli;
 using SqlCompanion.Engine;
 using SqlCompanion.Engine.Analysis;
@@ -46,11 +47,13 @@ var analyzeFiles = new Argument<string[]>("paths")
     Description = "Files, directories (searched recursively for *.sql) or glob patterns such as D:\\scripts\\*.sql or src/**/*.sql.",
     Arity = ArgumentArity.OneOrMore,
 };
+var analyzeConfig = new Option<string>("--config") { Description = "JSON file of rule severities, e.g. { \"rules\": { \"SQLC0301\": \"error\" } }. Without it every rule has its default severity." };
 var analyzeCommand = new Command(
     "analyze",
-    "Report diagnostics in MSBuild canonical format. Exit code 1 if any error is found, 2 if an input matches no file.")
+    "Report diagnostics in MSBuild canonical format. Exit code 1 if any error is found, 2 if an input matches no file or the configuration is invalid.")
 {
     analyzeFiles,
+    analyzeConfig,
 };
 analyzeCommand.SetAction(async (parseResult, cancellationToken) =>
 {
@@ -65,7 +68,13 @@ analyzeCommand.SetAction(async (parseResult, cancellationToken) =>
         return ExitInputError;
     }
 
-    var service = new SyntaxDiagnosticService();
+    if (!TryReadSettings(parseResult.GetValue(analyzeConfig), out var settings))
+    {
+        return ExitInputError;
+    }
+
+    var service = new ConfiguredDiagnosticService(
+        new CompositeDiagnosticService(new SyntaxDiagnosticService(), new QueryRiskDiagnosticService()), () => settings);
     var hasErrors = false;
 
     foreach (var file in inputs.Files)
@@ -82,7 +91,12 @@ analyzeCommand.SetAction(async (parseResult, cancellationToken) =>
         foreach (var d in diagnostics)
         {
             var p = lines.GetPosition(d.Span.Start);
-            var severity = d.Severity == DiagnosticSeverity.Error ? "error" : "warning";
+            var severity = d.Severity switch
+            {
+                DiagnosticSeverity.Error => "error",
+                DiagnosticSeverity.Warning => "warning",
+                _ => "info",
+            };
             Console.WriteLine($"{file}({p.Line + 1},{p.Character + 1}): {severity} {d.Id}: {d.Message}");
             hasErrors |= d.Severity == DiagnosticSeverity.Error;
         }
@@ -179,6 +193,33 @@ formatCommand.SetAction(async (parseResult, cancellationToken) =>
 
 var root = new RootCommand("SQL Workbench Companion command-line tools.") { lexCommand, analyzeCommand, formatCommand };
 return await root.Parse(args).InvokeAsync().ConfigureAwait(false);
+
+// A build must not pass on a misread configuration, so unlike the editor's settings file any problem is an error.
+static bool TryReadSettings(string? path, out AnalysisSettings settings)
+{
+    settings = AnalysisSettings.Default;
+    if (path is null)
+    {
+        return true;
+    }
+
+    try
+    {
+        using var stream = File.OpenRead(path);
+        settings = AnalysisSettings.Read(stream, out var problems);
+        foreach (var problem in problems)
+        {
+            Console.Error.WriteLine($"sqlwc: '{path}': {problem}.");
+        }
+
+        return problems.IsEmpty;
+    }
+    catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"sqlwc: cannot read '{path}': {exception.Message}");
+        return false;
+    }
+}
 
 static bool TryRead(string path, out string text)
 {

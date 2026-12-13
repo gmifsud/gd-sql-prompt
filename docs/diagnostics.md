@@ -95,4 +95,4 @@ can overwrite newer results.
 
 - `INSERT` column lists and `MERGE` clauses for `SQLC0203`; `APPLY` bodies once the binder gives them their preceding sources.
 - `EXEC` procedure names and scalar function names.
-- A configurable severity and suppressions (ANA-007, ANA-008).
+- Suppressions (ANA-008). Severities are configurable: see [rule settings](query-risk.md#settings).
