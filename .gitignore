@@ -9,3 +9,7 @@ BenchmarkDotNet.Artifacts/
 *.swp
 artifacts/
 tests/Corpus/external/
+
+scripts/
+
+tools/gd-sql-prompt-d/
