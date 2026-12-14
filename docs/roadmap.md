@@ -44,7 +44,7 @@ Cross-cutting from day one: [traceability matrix](traceability-matrix.md), test 
 
 Scope: FMT-001–004, 006, 008, 009 · ANA-001, 005, 007, 010 · ANA-011 (SARIF 2.1.0) · `sqlwc format --check`, `sqlwc analyze`.
 
-Status (2026-11-04): **formatter v0.1 delivered** ([design](formatter.md), [ADR-0007](adr/0007-formatter-verify-or-refuse.md)) — FMT-001/003/004/006/008/009 in place, FMT-002 for reserved keywords; `sqlwc format --check / --write`. Rules (ANA-*), SARIF and the rest of FMT-002 remain.
+Status (2026-11-04): **formatter v0.1 delivered** ([design](formatter.md), [ADR-0007](adr/0007-formatter-verify-or-refuse.md)) — FMT-001/003/004/006/008/009 in place, FMT-002 for reserved keywords; `sqlwc format --check / --write`. First query-risk rules (2026-12-13, [design](query-risk.md)): ANA-005 `UPDATE`/`DELETE` without an effective `WHERE`, in the editor and `sqlwc analyze`, with ANA-007 severities by settings file. The other rules, SARIF and the rest of FMT-002 remain.
 
 **Exit gate:**
 - `format ∘ format = format` (idempotence) over the corpus, as a property test. ✅ 1,432 scripts, every built-in profile on the fixtures.

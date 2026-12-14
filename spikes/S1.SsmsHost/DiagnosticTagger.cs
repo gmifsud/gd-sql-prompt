@@ -88,7 +88,12 @@ internal sealed class DiagnosticTagger : ITagger<IErrorTag>
                 end++; // zero-width findings still need a visible squiggle
             }
 
-            var errorType = diagnostic.Severity == 1 ? PredefinedErrorTypeNames.SyntaxError : PredefinedErrorTypeNames.Warning;
+            var errorType = diagnostic.Severity switch
+            {
+                1 => PredefinedErrorTypeNames.SyntaxError,
+                2 => PredefinedErrorTypeNames.Warning,
+                _ => PredefinedErrorTypeNames.HintedSuggestion,
+            };
             items.Add((
                 snapshot.CreateTrackingSpan(Span.FromBounds(start, end), SpanTrackingMode.EdgeExclusive),
                 new ErrorTag(errorType, $"{diagnostic.Code}: {diagnostic.Message} (SQL Companion)")));

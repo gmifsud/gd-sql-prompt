@@ -386,7 +386,7 @@ public static class CompletionContextResolver
             .OfType<SourceBinding>(),
     ];
 
-    private static SourceBinding? Bind(SyntaxNode source)
+    internal static SourceBinding? Bind(SyntaxNode source)
     {
         var alias = source.ChildNodes().LastOrDefault(n => n.Kind == SyntaxKind.Alias);
         var aliasName = alias?.ChildTokens().LastOrDefault(t =>

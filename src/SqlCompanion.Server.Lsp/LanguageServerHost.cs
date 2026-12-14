@@ -23,6 +23,7 @@ public static class LanguageServerHost
     /// <param name="relationships">Configured join relationships (CMP-008); null for foreign keys only (tests).</param>
     /// <param name="aliases">Alias conventions (CMP-007); null for the defaults (tests).</param>
     /// <param name="usage">Local usage history for ranking (CMP-011); null ranks by relevance and label only.</param>
+    /// <param name="analysis">Rule severities (ANA-007); null for the defaults (tests).</param>
     public static (JsonRpc Rpc, LanguageServer Server) Start(
         Stream sending,
         Stream receiving,
@@ -31,7 +32,8 @@ public static class LanguageServerHost
         SnippetLibrary? snippets = null,
         RelationshipLibrary? relationships = null,
         AliasSettings? aliases = null,
-        UsageHistory? usage = null)
+        UsageHistory? usage = null,
+        AnalysisSettingsFile? analysis = null)
     {
         var connections = new DocumentConnections(catalogueProvider, message => Console.Error.WriteLine(message), catalogueStore);
         var server = new LanguageServer(
@@ -39,7 +41,9 @@ public static class LanguageServerHost
                 new SnippetCompletionService(new SchemaCompletionService(connections, relationships, aliases is null ? null : () => aliases.Current), snippets ?? new SnippetLibrary([])),
                 usage),
             new SqlFormattingService(StyleProfile.Default),
-            new CompositeDiagnosticService(new SyntaxDiagnosticService(), new ResolutionDiagnosticService(connections)),
+            new ConfiguredDiagnosticService(
+                new CompositeDiagnosticService(new SyntaxDiagnosticService(), new ResolutionDiagnosticService(connections), new QueryRiskDiagnosticService()),
+                () => analysis?.Current ?? AnalysisSettings.Default),
             connections,
             new SignatureHelpService(connections),
             new WildcardExpansionService(connections),

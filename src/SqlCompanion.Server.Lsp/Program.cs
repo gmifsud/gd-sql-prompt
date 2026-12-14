@@ -1,3 +1,4 @@
+using SqlCompanion.Engine.Analysis;
 using SqlCompanion.Engine.Binding;
 using SqlCompanion.Engine.Snippets;
 using SqlCompanion.Metadata.Sqlite;
@@ -46,7 +47,13 @@ var usage = string.Equals(usageSetting, "off", StringComparison.OrdinalIgnoreCas
         () => ranking.UsageHistory,
         message => Console.Error.WriteLine(message));
 
-var (rpc, server) = LanguageServerHost.Start(stdout, stdin, catalogueStore: store, snippets: snippets, relationships: relationships, aliases: aliases, usage: usage);
+// Rule severities (ANA-007): %APPDATA%\SqlCompanion\analysis.json, or the file the variable names.
+var analysisFile = Environment.GetEnvironmentVariable("SQLCOMPANION_ANALYSIS");
+var analysis = new AnalysisSettingsFile(
+    string.IsNullOrWhiteSpace(analysisFile) ? AnalysisSettingsFile.DefaultPath : analysisFile,
+    message => Console.Error.WriteLine(message));
+
+var (rpc, server) = LanguageServerHost.Start(stdout, stdin, catalogueStore: store, snippets: snippets, relationships: relationships, aliases: aliases, usage: usage, analysis: analysis);
 using var serverLifetime = server;
 
 var finished = await Task.WhenAny(server.ExitCode, rpc.Completion).ConfigureAwait(false);
