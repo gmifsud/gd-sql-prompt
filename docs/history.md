@@ -1,6 +1,6 @@
 # Query history and closed-tab recovery (HIS-001, 002, 004, 007)
 
-- Status: **Proposed** (2026-12-15). Nothing is built yet.
+- Status: **Approved** (2026-12-19), all six decisions as proposed. Slice 1 of 4 is built: the store. Nothing is recorded yet.
 - Covers: automatic snapshots, search, closed-tab recovery, retention and exclusions
 - Leaves out: version comparison (HIS-003), session restoration (HIS-006); crash recovery (HIS-005) stays with SSMS, see
   [What SSMS already does](#what-ssms-already-does)
@@ -8,7 +8,7 @@
 The spec is explicit that history *may contain sensitive SQL and embedded literals* (§9). So the questions that matter
 are where it is kept, who can read it, how long it lasts, and what is never recorded.
 
-## Decisions to approve
+## Decisions
 
 | # | Question | Proposal | Main alternative |
 |---|---|---|---|
@@ -38,13 +38,15 @@ duration, row count and success are not available without depending on SSMS inte
 
 ### Passwords in scripts
 
-The engine's lexer finds string literals assigned to a secret and masks them before anything is stored: `PASSWORD =`,
-`OLD_PASSWORD =`, `SECRET =`, `ENCRYPTION BY PASSWORD =`, `DECRYPTION BY PASSWORD =`, `@rmtpassword =`, and `PWD=` or
-`Password=` inside a literal connection string. A masked revision is marked, so a restored script visibly needs its
-password again.
+The engine's lexer finds literals assigned to a name ending in `password`, `passwd`, `pwd`, `secret` or `passphrase`,
+and masks them before anything is stored. That covers `PASSWORD =`, `OLD_PASSWORD =`, `SECRET =`, `ENCRYPTION BY
+PASSWORD =`, `@rmtpassword =`, `SET @pwd =`, `DECLARE @apiSecret varchar(50) =`, a `[Password]` column and password
+hashes. Inside strings it masks `PWD=`, `Password=`, `AccountKey=` and the like in connection strings, and
+`PASSWORD = ''…''` in dynamic SQL. A masked revision is marked, so a restored script visibly needs its password again.
 
-This is a safety net, not a guarantee. A password in a comment, a variable (`SET @p = 'x'`) or a positional argument
-is not recognised. Customer data in a `WHERE` clause is not masked either: the search would be useless without it.
+This is a safety net, not a guarantee. A password in a comment, under another name (`SET @p = 'x'`), in a positional
+argument or after `-P` in SQLCMD mode is not recognised. Customer data in a `WHERE` clause is not masked either: the
+search would be useless without it.
 
 ## Protection
 
@@ -84,8 +86,8 @@ Without DPAPI (macOS, Linux) history stays off. There is no unencrypted fallback
   alias, an IP address or another spelling of the same server needs its own entry.
 - Exclusion is decided at each event, by the window's connection at that moment. A script that reaches an excluded
   database by a three-part name or `USE` from another connection is not recognised.
-- **A broken file turns recording off** until it is fixed. The other settings fall back to defaults, but here that would
-  drop your exclusions without telling you.
+- **A broken file turns recording off** until it is fixed, and so does a setting it does not know, such as `"exlcude"`.
+  The other settings files fall back to defaults, but here that would drop your exclusions without telling you.
 - Adding an exclusion does not remove what is already stored. *Delete history for this server* does.
 
 Expired revisions are removed at start-up and hourly, with SQLite's `secure_delete` so freed pages are overwritten.
@@ -130,14 +132,17 @@ SSMS extension                               Engine (sqlwc-lsp, out of process)
 - If the engine is restarting, up to 50 events wait in memory. They are lost if SSMS ends first.
 - Closing SSMS closes every window at once, so the engine finishes writing before it stops, for at most 2 s.
 - Several SSMS instances share the file (WAL mode and a busy timeout, as for `catalogue.db`).
-- Storage goes in a new project, `SqlCompanion.History.Sqlite`, behind an `IHistoryStore` contract in the engine.
+- Storage is its own project, `SqlCompanion.History.Sqlite`.
 
 ```sql
 CREATE TABLE revision (id INTEGER PRIMARY KEY, text_mac BLOB NOT NULL UNIQUE, masked INTEGER NOT NULL, payload BLOB NOT NULL);
 CREATE TABLE event    (id INTEGER PRIMARY KEY, revision_id INTEGER NOT NULL REFERENCES revision (id),
-                       window_id BLOB NOT NULL, kind INTEGER NOT NULL, at TEXT NOT NULL, details BLOB NOT NULL);
-CREATE TABLE meta     (name TEXT PRIMARY KEY, value BLOB NOT NULL);  -- format, wrapped key
+                       window_id BLOB NOT NULL, kind INTEGER NOT NULL, at INTEGER NOT NULL, details BLOB NOT NULL);
+CREATE TABLE meta     (name TEXT PRIMARY KEY, value BLOB NOT NULL);  -- the wrapped key
 ```
+
+`payload`, `details`, `text_mac` and `window_id` are ciphertext or HMACs. The file's current key is read in every
+transaction, so when one SSMS deletes all history, another that is already running takes up the new key.
 
 ### When something goes wrong
 
@@ -151,17 +156,23 @@ The catalogue store deletes and recreates a damaged file because it is only a ca
 
 ## Evidence
 
-Measured on the development PC (20 logical processors) with published scripts averaging 3.2 KB, Brotli then AES-256-GCM,
-in memory:
+Slice 1, measured on the development PC (20 logical processors) through the store itself: a real file, the DPAPI key,
+published scripts averaging 3.2 KB, every text different (2026-12-19).
 
-| Revisions | SQL text | Stored | Search all of it |
-|---:|---:|---:|---:|
-| 1,000 | 3.1 MB | 0.8 MB | 12 ms |
-| 10,000 | 33 MB | 8.9 MB | 25 ms |
-| 50,000 | 161 MB | 43 MB | 108 ms |
+| 50,000 entries | Time |
+|---|---|
+| Search that finds nothing, so reads everything | about 400 ms; 450 to 660 ms the first time after starting |
+| The latest 200 entries | about 230 ms |
+| Recording a run, or an edit | about 1 ms |
+| File size | 71 MB for 161 MB of SQL |
 
-Encrypting costs about 0.02 ms per revision, and unlocking the key 0.6 ms. This is why no index is needed, and why
-200 MB is generous. Reading from disk is not included; the first slice measures it.
+The first version took 1.6 s to search and 82 ms to record an edit. Reading the texts in one pass, decrypting while
+reading and reusing buffers fixed the first; not scanning every text after an edit fixed the second. An earlier
+in-memory estimate (108 ms) had hidden both.
+
+73 tests cover the store, masking and settings. Six deliberate breakages (a readable window id, a stale key, rows not
+bound to their id, broken settings read as defaults, unknown connections recorded, a selection not moved by masking)
+are each caught by at least one.
 
 ## Acceptance
 
@@ -180,7 +191,7 @@ Encrypting costs about 0.02 ms per revision, and unlocking the key 0.6 ms. This 
 
 Each slice is its own pull request, and is useful or verifiable alone:
 
-1. **Store**: encryption, masking, exclusions, retention and settings, with tests. Nothing recorded yet.
+1. **Store** (built): encryption, masking, exclusions, retention and settings, with tests. Nothing recorded yet.
 2. **Recording in SSMS**. Starts with a trial that the Execute command is seen however it is invoked (F5, Ctrl+E, the
    toolbar, the menu). If it is not, this design comes back for review.
 3. **History dialog**: search, preview, open, delete.

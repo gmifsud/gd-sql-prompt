@@ -135,34 +135,40 @@ public sealed class AliasSettings
 
 /// <summary>
 /// A per-user JSON settings file re-read when its time stamp changes, checked at most every <see cref="RefreshInterval"/>:
-/// missing means <c>defaults</c>; a broken file is logged by file name (never its contents) and the defaults are used.
+/// missing means <c>defaults</c>; a broken file is logged by file name (never its contents) and <c>broken</c> is used, by
+/// default also the defaults.
 /// </summary>
 internal sealed class WatchedSettingsFile<T>
+    where T : class
 {
     public static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(2);
 
     private readonly string _path;
     private readonly string _area;
     private readonly T _defaults;
+    private readonly T _broken;
     private readonly Func<Stream, T> _read;
     private readonly Action<string> _log;
     private readonly TimeProvider _time;
     private readonly Lock _gate = new();
     private T _current;
-    private DateTime _stamp = DateTime.MinValue;
+    private DateTime? _stamp = DateTime.MinValue; // null: could not be opened, try again
+    private bool _retrying;
     private DateTimeOffset _checked = DateTimeOffset.MinValue;
 
     /// <param name="path">The file.</param>
     /// <param name="area">Prefix of the log messages (<c>Aliases</c>).</param>
-    /// <param name="defaults">The value while the file is missing or broken.</param>
+    /// <param name="defaults">The value while the file is missing.</param>
     /// <param name="read">Parses the file; throws <see cref="JsonException"/> when it is malformed.</param>
     /// <param name="log">Name-free messages.</param>
     /// <param name="time">Clock for the refresh interval.</param>
-    public WatchedSettingsFile(string path, string area, T defaults, Func<Stream, T> read, Action<string>? log, TimeProvider? time)
+    /// <param name="broken">The value while the file is broken; null for <paramref name="defaults"/>.</param>
+    public WatchedSettingsFile(string path, string area, T defaults, Func<Stream, T> read, Action<string>? log, TimeProvider? time, T? broken = null)
     {
         _path = path;
         _area = area;
         _defaults = defaults;
+        _broken = broken ?? defaults;
         _current = defaults;
         _read = read;
         _log = log ?? (_ => { });
@@ -201,13 +207,22 @@ internal sealed class WatchedSettingsFile<T>
         {
             using var stream = File.OpenRead(_path);
             var value = _read(stream);
+            _retrying = false;
             _log($"{_area}: {name} loaded.");
             return value;
         }
         catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
         {
-            _log($"{_area}: {name} could not be read ({exception.GetType().Name}); defaults used.");
-            return _defaults;
+            var canRetry = exception is not JsonException;
+            if (!(canRetry && _retrying)) // once, not every two seconds
+            {
+                _log($"{_area}: {name} could not be read ({exception.GetType().Name}); {(ReferenceEquals(_broken, _defaults) ? "defaults used" : "turned off until it is fixed")}.");
+            }
+
+            // Malformed stays so until the file changes; a file that could not be opened (being saved) is tried again.
+            _retrying = canRetry;
+            _stamp = canRetry ? null : _stamp;
+            return _broken;
         }
     }
 }
