@@ -48,12 +48,15 @@ public sealed record HistoryQuery
 /// <param name="Kind">The latest matching event for this text.</param>
 /// <param name="At">When that was.</param>
 /// <param name="WindowName">The window it happened in.</param>
-/// <param name="Connection">Its connection; null when unknown.</param>
+/// <param name="Connection">The latest connection known for this text, perhaps from an earlier event; null when there is none.</param>
 /// <param name="FirstLine">The first line that is not blank.</param>
 /// <param name="IsMasked">Passwords were replaced.</param>
 /// <param name="Times">How many matching events have this text.</param>
 public sealed record HistoryEntry(
     long Id, HistoryEventKind Kind, DateTimeOffset At, string WindowName, HistoryConnection? Connection, string FirstLine, bool IsMasked, int Times);
+
+/// <summary>A server and database that entries were recorded on.</summary>
+public sealed record HistoryPlace(string Server, string Database);
 
 public sealed record HistoryContent(string Text, TextSpan? Selection, bool IsMasked);
 

@@ -19,7 +19,7 @@ namespace SqlCompanion.Spikes.S1;
 /// </summary>
 [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
 [Guid(PackageGuidString)]
-[ProvideMenuResource("Menus.ctmenu", 3)] // bumped so SSMS re-merges menus and default key bindings
+[ProvideMenuResource("Menus.ctmenu", 4)] // bumped so SSMS re-merges menus and default key bindings
 [ProvideAutoLoad(VSConstants.UICONTEXT.ShellInitialized_string, PackageAutoLoadFlags.BackgroundLoad)]
 public sealed class SsmsHostPackage : AsyncPackage
 {
@@ -32,6 +32,7 @@ public sealed class SsmsHostPackage : AsyncPackage
     private const int FormatSqlCommandId = 0x0102;
     private const int ExpandWildcardsCommandId = 0x0103;
     private const int PickColumnsCommandId = 0x0104;
+    private const int QueryHistoryCommandId = 0x0105;
 
     private string _hostDescription = "(not captured)";
     private CompletionModeController? _modeController;
@@ -75,6 +76,7 @@ public sealed class SsmsHostPackage : AsyncPackage
             commands.AddCommand(new MenuCommand(OnFormatSql, new CommandID(CommandSet, FormatSqlCommandId)));
             commands.AddCommand(new MenuCommand(OnExpandWildcards, new CommandID(CommandSet, ExpandWildcardsCommandId)));
             commands.AddCommand(new MenuCommand(OnPickColumns, new CommandID(CommandSet, PickColumnsCommandId)));
+            commands.AddCommand(new MenuCommand(OnQueryHistory, new CommandID(CommandSet, QueryHistoryCommandId)));
             SpikeLog.Info($"Commands registered: Tools > SQL Companion: S1 diagnostics / completion mode (current: {CompletionModeSettings.Mode}) / format SQL.");
         }
         else
@@ -278,6 +280,27 @@ public sealed class SsmsHostPackage : AsyncPackage
             if (!ok)
             {
                 VsShellUtilities.ShowMessageBox(this, message, "SQL Companion - pick columns", OLEMSGICON.OLEMSGICON_INFO, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
+            }
+        });
+    }
+
+    /// <summary>Query history (HIS-002): search what was recorded; open it in a new window, not connected and not run.</summary>
+    private void OnQueryHistory(object sender, EventArgs e)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        _ = JoinableTaskFactory.RunAsync(async () =>
+        {
+            var (ok, message) = await HistoryCommand.RunAsync(this, JoinableTaskFactory);
+            await JoinableTaskFactory.SwitchToMainThreadAsync();
+            SpikeLog.Info(message);
+            if (GetService(typeof(EnvDTE.DTE)) is EnvDTE.DTE dte)
+            {
+                dte.StatusBar.Text = message;
+            }
+
+            if (!ok)
+            {
+                VsShellUtilities.ShowMessageBox(this, message, "SQL Companion - query history", OLEMSGICON.OLEMSGICON_WARNING, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
             }
         });
     }

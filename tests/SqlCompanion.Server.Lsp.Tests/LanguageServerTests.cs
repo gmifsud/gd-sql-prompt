@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Threading.Channels;
 using Nerdbank.Streams;
+using SqlCompanion.Engine;
 using SqlCompanion.History;
 using StreamJsonRpc;
 
@@ -99,6 +100,63 @@ public sealed class LanguageServerTests : IAsyncDisposable
 
         var status = await _client.InvokeWithCancellationAsync<LspHistoryStatus>("sqlwc/historyStatus", null, Ct);
         Assert.Equal((null, 2), (status.OffReason, status.Entries));
+    }
+
+    [Fact]
+    public async Task HistorySearch_FindsWhatMatches_AndGetReturnsTheWholeText()
+    {
+        await InitializeAsync();
+        var live = new HistoryConnection("live", "Shop", "me");
+        var longLine = "SELECT '" + new string('x', 5000) + "';";
+        _history.Record(new HistoryCapture(HistoryEventKind.Executed, "w1", "a.sql", "\n" + longLine + "\nSELECT 2;", live) { Selection = new TextSpan(1, 6) });
+        _history.Record(new HistoryCapture(HistoryEventKind.Closed, "w2", "b.sql", "SELECT 3;", new HistoryConnection("dev", "Shop")) { IsUnsaved = true });
+        Task<List<LspHistoryEntry>> Search(object parameters) => _client.InvokeWithParameterObjectAsync<List<LspHistoryEntry>>("sqlwc/historySearch", parameters, Ct);
+
+        Assert.Equal(["b.sql", "a.sql"], (await Search(new { })).Select(e => e.WindowName));
+        Assert.Equal("b.sql", Assert.Single(await Search(new { limit = 1 })).WindowName);
+        Assert.Equal("b.sql", Assert.Single(await Search(new { closedUnsavedOnly = true })).WindowName);
+        Assert.Empty(await Search(new { server = "live", text = "select 3" }));
+        Assert.Empty(await Search(new { from = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeMilliseconds() }));
+
+        var entry = Assert.Single(await Search(new { text = "select 2", server = "LIVE", database = "shop" }));
+        Assert.Equal(("executed", "live", "Shop", "me", 1, false), (entry.Kind, entry.Server, entry.Database, entry.Login, entry.Times, entry.IsMasked));
+        Assert.InRange(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - entry.At, 0, 60_000);
+        Assert.Equal(200, entry.FirstLine.Length); // a list line, not megabytes of generated SQL
+
+        var content = await _client.InvokeWithParameterObjectAsync<LspHistoryContent?>("sqlwc/historyGet", new { id = entry.Id }, Ct);
+        Assert.Equal(("\n" + longLine + "\nSELECT 2;", 1, 6), (content!.Text, content.SelectionStart, content.SelectionLength));
+        Assert.Null(await _client.InvokeWithParameterObjectAsync<LspHistoryContent?>("sqlwc/historyGet", new { id = 999 }, Ct));
+        Assert.DoesNotContain("SELECT", content.ToString() + entry, StringComparison.Ordinal); // never printed
+
+        var places = await _client.InvokeWithCancellationAsync<List<LspHistoryPlace>>("sqlwc/historyPlaces", null, Ct);
+        Assert.Equal([new("dev", "Shop"), new("live", "Shop")], places);
+    }
+
+    [Fact]
+    public async Task HistoryDelete_NeedsAnExplicitScope()
+    {
+        await InitializeAsync();
+        var one = new HistoryConnection("one", "db");
+        void Record(string sql, HistoryConnection connection) => _history.Record(new HistoryCapture(HistoryEventKind.Executed, "w", "q.sql", sql, connection));
+        int Count() => _history.Search(new HistoryQuery()).Length;
+        Task<bool> Delete(object parameters) => _client.InvokeWithParameterObjectAsync<bool>("sqlwc/historyDelete", parameters, Ct);
+        Record("SELECT 1;", one);
+        Record("SELECT 2;", one);
+        Record("SELECT 3;", new HistoryConnection("two", "db"));
+        Record("SELECT 4;", new HistoryConnection("two", "db"));
+
+        Assert.False(await Delete(new { }));
+        Assert.False(await Delete(new { scope = "entry" }));
+        Assert.False(await Delete(new { scope = "server" }));
+        Assert.False(await Delete(new { id = 1 }));
+        Assert.Equal(4, Count());
+
+        Assert.True(await Delete(new { scope = "entry", id = _history.Search(new HistoryQuery { Text = "SELECT 3" })[0].Id }));
+        Assert.Equal(3, Count());
+        Assert.True(await Delete(new { scope = "server", server = "one" }));
+        Assert.Equal(1, Count());
+        Assert.True(await Delete(new { scope = "all" }));
+        Assert.Equal(0, Count());
     }
 
     [Fact]

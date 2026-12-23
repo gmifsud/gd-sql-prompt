@@ -20,6 +20,9 @@ public sealed class LanguageServer : IDisposable
     private const string DiagnosticSource = "sqlwc";
     private const string RefactorRewrite = "refactor.rewrite";
 
+    /// <summary>As much of an entry's first line as a list shows; generated SQL can be one line of megabytes.</summary>
+    private const int HistoryLineLength = 200;
+
     private readonly ICompletionService completion;
     private readonly IFormattingService formatting;
     private readonly IDiagnosticService diagnostics;
@@ -239,6 +242,68 @@ public sealed class LanguageServer : IDisposable
 
         var status = await Task.Run(() => history.Status).ConfigureAwait(false);
         return new LspHistoryStatus(status.OffReason, status.Notice, status.Entries, status.Bytes);
+    }
+
+    /// <summary>HIS-002: the newest matching texts. An empty list also when history is unavailable; the status says so.</summary>
+    [JsonRpcMethod("sqlwc/historySearch", UseSingleObjectParameterDeserialization = true)]
+    public async Task<IReadOnlyList<LspHistoryEntry>> HistorySearchAsync(HistorySearchParams parameters)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        if (history is null)
+        {
+            return [];
+        }
+
+        var query = new HistoryQuery
+        {
+            Text = parameters.Text,
+            Server = parameters.Server,
+            Database = parameters.Database,
+            From = parameters.From is { } from ? DateTimeOffset.FromUnixTimeMilliseconds(from) : null,
+            ClosedUnsavedOnly = parameters.ClosedUnsavedOnly,
+        };
+        query = parameters.Limit is > 0 and var limit ? query with { Limit = limit } : query;
+        var entries = await Task.Run(() => history.Search(query)).ConfigureAwait(false);
+        return [.. entries.Select(e => new LspHistoryEntry(
+            e.Id,
+            e.Kind switch { HistoryEventKind.Executed => "executed", HistoryEventKind.Closed => "closed", _ => "edited" },
+            e.At.ToUnixTimeMilliseconds(),
+            e.WindowName,
+            e.Connection?.Server,
+            e.Connection?.Database,
+            e.Connection?.Login,
+            e.FirstLine.Length > HistoryLineLength ? e.FirstLine[..HistoryLineLength] : e.FirstLine,
+            e.IsMasked,
+            e.Times))];
+    }
+
+    [JsonRpcMethod("sqlwc/historyGet", UseSingleObjectParameterDeserialization = true)]
+    public async Task<LspHistoryContent?> HistoryGetAsync(HistoryGetParams parameters)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        var content = history is null ? null : await Task.Run(() => history.Get(parameters.Id)).ConfigureAwait(false);
+        return content is null ? null : new LspHistoryContent(content.Text, content.Selection?.Start, content.Selection?.Length, content.IsMasked);
+    }
+
+    [JsonRpcMethod("sqlwc/historyPlaces")]
+    public async Task<IReadOnlyList<LspHistoryPlace>> HistoryPlacesAsync()
+    {
+        var places = history is null ? [] : await Task.Run(history.Places).ConfigureAwait(false);
+        return [.. places.Select(p => new LspHistoryPlace(p.Server, p.Database))];
+    }
+
+    /// <summary>HIS-007: deletes what the scope names; an incomplete request deletes nothing.</summary>
+    [JsonRpcMethod("sqlwc/historyDelete", UseSingleObjectParameterDeserialization = true)]
+    public async Task<bool> HistoryDeleteAsync(HistoryDeleteParams parameters)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return history is not null && await Task.Run(() => parameters switch
+        {
+            { Scope: "entry", Id: { } id } => history.Delete(id),
+            { Scope: "server", Server: { Length: > 0 } server } => history.DeleteServer(server) is not null,
+            { Scope: "all" } => history.DeleteAll(),
+            _ => false,
+        }).ConfigureAwait(false);
     }
 
     /// <summary>CMP-005: the signature of the call around the caret; null outside a known call.</summary>

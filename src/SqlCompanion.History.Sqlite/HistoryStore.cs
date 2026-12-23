@@ -123,30 +123,47 @@ public sealed class HistoryStore : IDisposable
             : new HistoryContent(text, found.Details.SelectionStart is { } start ? new TextSpan(start, found.Details.SelectionLength ?? 0) : null, revision.IsMasked);
     }));
 
-    /// <summary>Removes the entry's text with every event that has it.</summary>
-    public void Delete(long id) => Run("delete", () =>
+    /// <summary>Every server and database with entries, sorted, each once whatever its case.</summary>
+    public ImmutableArray<HistoryPlace> Places() => Run("search", () => Read(cipher => ReadEvents(cipher, string.Empty)
+        .Select(e => e.Details.Connection)
+        .OfType<HistoryConnection>()
+        .DistinctBy(c => (c.Server.ToUpperInvariant(), c.Database.ToUpperInvariant()))
+        .Select(c => new HistoryPlace(c.Server, c.Database))
+        .OrderBy(p => p.Server, StringComparer.OrdinalIgnoreCase)
+        .ThenBy(p => p.Database, StringComparer.OrdinalIgnoreCase)
+        .ToImmutableArray()), []);
+
+    /// <summary>Removes the entry's text with every event that has it. False when that failed.</summary>
+    public bool Delete(long id) => Run("delete", () =>
     {
         Write(_ => Execute("DELETE FROM event WHERE revision_id = (SELECT revision_id FROM event WHERE id = $id);", ("$id", id)) + DropUnusedRevisions());
         Reclaim();
         return true;
     });
 
-    /// <summary>Removes everything recorded on a server; returns how many events that was.</summary>
-    public int DeleteServer(string server) => Run("delete", () =>
+    /// <summary>
+    /// Removes everything recorded on a server, and the same texts recorded without a known connection, such as copies
+    /// opened from the history. Returns how many events that was, null when it failed.
+    /// </summary>
+    public int? DeleteServer(string server) => Run<int?>("delete", () =>
     {
         var deleted = Write(cipher =>
         {
-            var ids = ReadEvents(cipher, string.Empty).Where(e => string.Equals(e.Details.Server, server, StringComparison.OrdinalIgnoreCase)).Select(e => e.Id).ToList();
+            var events = ReadEvents(cipher, string.Empty);
+            var texts = events.Where(IsOnServer).Select(e => e.RevisionId).ToHashSet();
+            var ids = events.Where(e => IsOnServer(e) || (e.Details.Server is null && texts.Contains(e.RevisionId))).Select(e => e.Id).ToList();
             ids.ForEach(id => Execute("DELETE FROM event WHERE id = $id;", ("$id", id)));
             DropUnusedRevisions();
             return ids.Count;
+
+            bool IsOnServer(StoredEvent e) => string.Equals(e.Details.Server, server, StringComparison.OrdinalIgnoreCase);
         });
         Reclaim();
         return deleted;
     });
 
-    /// <summary>Removes everything, the key included, and any file that was set aside.</summary>
-    public void DeleteAll() => Run("delete", () =>
+    /// <summary>Removes everything, the key included, and any file that was set aside. False when that failed.</summary>
+    public bool DeleteAll() => Run("delete", () =>
     {
         Write(_ =>
         {
@@ -246,7 +263,8 @@ public sealed class HistoryStore : IDisposable
 
                 var latest = group.First();
                 found.Add(new HistoryEntry(
-                    latest.Id, latest.Kind, DateTimeOffset.FromUnixTimeMilliseconds(latest.At), latest.Details.WindowName, latest.Details.Connection,
+                    latest.Id, latest.Kind, DateTimeOffset.FromUnixTimeMilliseconds(latest.At), latest.Details.WindowName,
+                    group.Select(e => e.Details.Connection).FirstOrDefault(c => c is not null), // opened from here, it has none of its own
                     firstLine, revision.IsMasked, group.Count()));
             }
         }

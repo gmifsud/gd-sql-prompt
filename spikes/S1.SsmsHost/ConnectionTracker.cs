@@ -142,19 +142,24 @@ internal static class ConnectionTracker
         }
     }
 
+    /// <summary>SSMS's public script factory, which creates query windows and knows the active one; null when not found.</summary>
+    internal static object? ScriptFactory() =>
+        ServiceCacheType.Value?.GetProperty("ScriptFactory", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
+
     /// <summary>The active query window's connection; null when the active window is not a connected query window.</summary>
     internal static EngineQueryConnection? ReadActiveQueryConnection()
     {
         ThreadHelper.ThrowIfNotOnUIThread();
         try
         {
-            if (_dte?.ActiveWindow?.Object?.GetType().Name != "SqlScriptEditorControl" || ServiceCacheType.Value is not { } serviceCache)
+            // The window is asked first: for one without a connection, the script factory answers with Object Explorer's.
+            var editor = _dte?.ActiveWindow?.Object;
+            if (editor?.GetType().Name != "SqlScriptEditorControl" || Read(editor, "Connection") is null)
             {
                 return null;
             }
 
-            var factory = serviceCache.GetProperty("ScriptFactory", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
-            var active = Read(factory, "CurrentlyActiveWndConnectionInfo");
+            var active = Read(ScriptFactory(), "CurrentlyActiveWndConnectionInfo");
             var info = Read(active, "UIConnectionInfo");
             var server = Read(info, "ServerName") as string;
             var options = Read(info, "AdvancedOptions") as NameValueCollection;

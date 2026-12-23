@@ -430,6 +430,43 @@ public sealed class EngineConnectionTests : IDisposable
     }
 
     [Fact]
+    public async Task History_CanBeSearchedReadAndDeleted_WithNoQueryWindowOpen()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "History needs DPAPI.");
+        var ct = TestContext.Current.CancellationToken;
+        _engine.RecordHistory(Event("SELECT 1"));
+        _engine.RecordHistory(Event("SELECT 2", EngineHistoryEvent.Closed));
+
+        // Nothing started the engine: asking does, and what was queued before is stored first.
+        var found = await _engine.SearchHistoryAsync(new EngineHistoryQuery(), ct);
+        Assert.Null(found.Problem);
+        Assert.Equal(["SELECT 2", "SELECT 1"], found.Entries.Select(e => e.FirstLine));
+        Assert.Equal(("closed", "q.sql", "srv", "db"), (found.Entries[0].Kind, found.Entries[0].WindowName, found.Entries[0].Server, found.Entries[0].Database));
+        Assert.InRange(DateTimeOffset.Now - found.Entries[0].At, TimeSpan.Zero, TimeSpan.FromMinutes(1));
+
+        var one = Assert.Single((await _engine.SearchHistoryAsync(new EngineHistoryQuery { Text = "select 1", Server = "srv", From = DateTimeOffset.Now.AddDays(-1) }, ct)).Entries);
+        Assert.Equal("SELECT 1", (await _engine.GetHistoryTextAsync(one.Id, ct)).Text);
+        Assert.Equal([("srv", "db")], await _engine.GetHistoryPlacesAsync(ct));
+
+        Assert.Null(await _engine.DeleteHistoryAsync(EngineHistoryScope.Entry, one.Id, null, ct));
+        Assert.Contains("no longer", (await _engine.GetHistoryTextAsync(one.Id, ct)).Problem, StringComparison.Ordinal);
+        Assert.Null(await _engine.DeleteHistoryAsync(EngineHistoryScope.All, null, null, ct));
+        Assert.Empty((await _engine.SearchHistoryAsync(new EngineHistoryQuery(), ct)).Entries);
+        Assert.DoesNotContain(_log, line => line.Contains("SELECT", StringComparison.Ordinal) || line.Contains("srv", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task History_WithoutAnEngine_SaysSo_RatherThanLookingEmptyOrDeleted()
+    {
+        using var broken = Create(() => new ProcessStartInfo(Path.Combine(Path.GetTempPath(), "does-not-exist", "sqlwc-lsp")));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+
+        Assert.NotNull((await broken.SearchHistoryAsync(new EngineHistoryQuery(), timeout.Token)).Problem);
+        Assert.NotNull((await broken.GetHistoryTextAsync(1, timeout.Token)).Problem);
+        Assert.NotNull(await broken.DeleteHistoryAsync(EngineHistoryScope.All, null, null, timeout.Token));
+    }
+
+    [Fact]
     public void Dispose_StoresWhatWasJustCaptured()
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "History needs DPAPI.");

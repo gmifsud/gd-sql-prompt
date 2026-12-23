@@ -344,6 +344,68 @@ public sealed class EngineHistoryEvent
     public bool IsUnsaved { get; }
 }
 
+/// <summary>What to look for in the history (HIS-002): all terms must match, null means any.</summary>
+public sealed class EngineHistoryQuery
+{
+    public string? Text { get; set; }
+
+    public string? Server { get; set; }
+
+    public string? Database { get; set; }
+
+    public DateTimeOffset? From { get; set; }
+
+    public bool ClosedUnsavedOnly { get; set; }
+
+    /// <summary>The newest this many.</summary>
+    public int Limit { get; set; } = 200;
+}
+
+/// <summary>One text in the history, with its latest matching event. Holds names and SQL: never log it.</summary>
+public sealed class EngineHistoryEntry
+{
+    public EngineHistoryEntry(long id, string kind, DateTimeOffset at, string windowName, string? server, string? database, string firstLine, bool isMasked, int times)
+    {
+        Id = id;
+        Kind = kind;
+        At = at;
+        WindowName = windowName;
+        Server = server;
+        Database = database;
+        FirstLine = firstLine;
+        IsMasked = isMasked;
+        Times = times;
+    }
+
+    public long Id { get; }
+
+    /// <summary>One of the kinds of <see cref="EngineHistoryEvent"/>.</summary>
+    public string Kind { get; }
+
+    public DateTimeOffset At { get; }
+
+    public string WindowName { get; }
+
+    /// <summary>Null when the connection was unknown.</summary>
+    public string? Server { get; }
+
+    public string? Database { get; }
+
+    public string FirstLine { get; }
+
+    /// <summary>Passwords were replaced before it was stored.</summary>
+    public bool IsMasked { get; }
+
+    public int Times { get; }
+}
+
+public enum EngineHistoryScope
+{
+    Entry,
+    Server,
+    All,
+}
+
 public sealed class DocumentText
 {
     public DocumentText(string text, object? tag)
@@ -1007,6 +1069,88 @@ public sealed class EngineConnection : IDisposable
         catch (Exception exception) when (exception is OperationCanceledException or ConnectionLostException or ObjectDisposedException or RemoteInvocationException or System.IO.IOException)
         {
             return "unavailable: " + exception.GetType().Name;
+        }
+    }
+
+    /// <summary>HIS-002: the newest matching entries, or why there is no answer. Starts the engine if needed.</summary>
+    public async Task<(IReadOnlyList<EngineHistoryEntry> Entries, string? Problem)> SearchHistoryAsync(EngineHistoryQuery query, CancellationToken cancellationToken)
+    {
+        var (result, problem) = await AskHistoryAsync("sqlwc/historySearch", new
+        {
+            text = query.Text,
+            server = query.Server,
+            database = query.Database,
+            from = query.From?.ToUnixTimeMilliseconds(),
+            closedUnsavedOnly = query.ClosedUnsavedOnly,
+            limit = query.Limit,
+        }, cancellationToken).ConfigureAwait(false);
+        var entries = (result as JArray ?? new JArray()).Select(e => new EngineHistoryEntry(
+            e.Value<long>("id"),
+            e.Value<string>("kind") ?? string.Empty,
+            DateTimeOffset.FromUnixTimeMilliseconds(e.Value<long>("at")).ToLocalTime(),
+            e.Value<string>("windowName") ?? string.Empty,
+            e.Value<string>("server"),
+            e.Value<string>("database"),
+            e.Value<string>("firstLine") ?? string.Empty,
+            e.Value<bool>("isMasked"),
+            e.Value<int>("times"))).ToList();
+        return (entries, problem);
+    }
+
+    /// <summary>An entry's whole text, or why there is none.</summary>
+    public async Task<(string? Text, string? Problem)> GetHistoryTextAsync(long id, CancellationToken cancellationToken)
+    {
+        var (result, problem) = await AskHistoryAsync("sqlwc/historyGet", new { id }, cancellationToken).ConfigureAwait(false);
+        var text = (result as JObject)?.Value<string>("text");
+        return (text, problem ?? (text is null ? "this entry is no longer in the history" : null));
+    }
+
+    /// <summary>The servers and databases with entries; none when the engine cannot say.</summary>
+    public async Task<IReadOnlyList<(string Server, string Database)>> GetHistoryPlacesAsync(CancellationToken cancellationToken)
+    {
+        var (result, _) = await AskHistoryAsync("sqlwc/historyPlaces", null, cancellationToken).ConfigureAwait(false);
+        return (result as JArray ?? new JArray()).Select(p => (p.Value<string>("server") ?? string.Empty, p.Value<string>("database") ?? string.Empty)).ToList();
+    }
+
+    /// <summary>HIS-007: null when it is gone, otherwise why not.</summary>
+    public async Task<string?> DeleteHistoryAsync(EngineHistoryScope scope, long? id, string? server, CancellationToken cancellationToken)
+    {
+        var (result, problem) = await AskHistoryAsync("sqlwc/historyDelete", new { scope = scope.ToString().ToLowerInvariant(), id, server }, cancellationToken).ConfigureAwait(false);
+        return problem ?? (result?.Type == JTokenType.Boolean && result.Value<bool>() ? null : "the history file could not be changed");
+    }
+
+    private async Task<(JToken? Result, string? Problem)> AskHistoryAsync(string method, object? parameters, CancellationToken cancellationToken)
+    {
+        EnsureStarted(); // the history can be opened before any query window
+        JsonRpc? rpc;
+        Task ready;
+        Task sending;
+        lock (_gate)
+        {
+            (rpc, ready, sending) = (_rpc, _ready, _historySending);
+        }
+
+        if (rpc is null)
+        {
+            return (null, "the engine is not running");
+        }
+
+        try
+        {
+            await ready.ConfigureAwait(false);
+            await Task.WhenAny(sending, Task.Delay(HistoryFlush, cancellationToken)).ConfigureAwait(false); // so a window closed just now is included
+            var result = parameters is null
+                ? await rpc.InvokeWithCancellationAsync<JToken>(method, null, cancellationToken).ConfigureAwait(false)
+                : await rpc.InvokeWithParameterObjectAsync<JToken>(method, parameters, cancellationToken).ConfigureAwait(false);
+            return (result, null);
+        }
+        catch (OperationCanceledException)
+        {
+            return (null, "timed out");
+        }
+        catch (Exception exception) when (exception is ConnectionLostException or ObjectDisposedException or RemoteInvocationException or System.IO.IOException)
+        {
+            return (null, "the engine connection failed: " + exception.GetType().Name);
         }
     }
 

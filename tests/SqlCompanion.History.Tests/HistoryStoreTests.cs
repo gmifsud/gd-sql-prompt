@@ -287,12 +287,55 @@ public sealed class HistoryStoreTests : IDisposable
         Record(store, HistoryEventKind.Executed, "SELECT 'both';", connection: new("LIVE", "Shop"));
         Execute(store, "SELECT 'both';");
 
-        store.Delete(store.Search(new HistoryQuery { Text = "twice" })[0].Id);
+        Assert.True(store.Delete(store.Search(new HistoryQuery { Text = "twice" })[0].Id));
         Assert.Equal(2, store.Search(new HistoryQuery()).Length);
 
         Assert.Equal(2, store.DeleteServer("live"));
         Assert.Equal(["SELECT 'both';"], store.Search(new HistoryQuery()).Select(e => e.FirstLine)); // still used on dev
         Assert.Equal(1, Scalar("SELECT COUNT(*) FROM revision"));
+    }
+
+    [Fact]
+    public void ReopenedWithoutAConnection_StillShowsWhereItCameFrom()
+    {
+        var store = Store();
+        Execute(store, "SELECT 1;");
+        Wait(minutes: 1);
+        Record(store, HistoryEventKind.Closed, "SELECT 1;", window: "w2", name: "again.sql"); // opened from the history, never connected
+
+        var entry = Assert.Single(store.Search(new HistoryQuery()));
+        Assert.Equal((HistoryEventKind.Closed, "again.sql", Dev, 2), (entry.Kind, entry.WindowName, entry.Connection, entry.Times));
+    }
+
+    [Fact]
+    public void DeleteServer_TakesCopiesReopenedWithoutAConnection_ButNotAnotherServersText()
+    {
+        var store = Store();
+        Execute(store, "SELECT 'dev only';");
+        Record(store, HistoryEventKind.Closed, "SELECT 'dev only';", window: "w2");
+        Execute(store, "SELECT 'both';");
+        Record(store, HistoryEventKind.Executed, "SELECT 'both';", connection: new("LIVE", "Shop"));
+        Record(store, HistoryEventKind.Closed, "SELECT 'unrelated';", window: "w3");
+
+        Assert.Equal(3, store.DeleteServer("dev-sql"));
+
+        Assert.Equal(["SELECT 'unrelated';", "SELECT 'both';"], store.Search(new HistoryQuery()).Select(e => e.FirstLine));
+        Assert.DoesNotContain(store.Places(), p => p.Server == "dev-sql");
+    }
+
+    [Fact]
+    public void Places_ListsEachServerAndDatabaseOnce_Sorted_IgnoringCase()
+    {
+        var store = Store();
+        Record(store, HistoryEventKind.Executed, "SELECT 1;", connection: new("live", "Shop", "a"));
+        Record(store, HistoryEventKind.Executed, "SELECT 2;", connection: new("LIVE", "SHOP", "b"));
+        Record(store, HistoryEventKind.Executed, "SELECT 3;", connection: new("live", "Admin"));
+        Record(store, HistoryEventKind.Closed, "SELECT 4;"); // no connection
+        Execute(store, "SELECT 5;");
+
+        Assert.Equal(
+            [("dev-sql", "Shop"), ("live", "Admin"), ("live", "Shop")],
+            store.Places().Select(p => (p.Server.ToLowerInvariant(), p.Database[..1] + p.Database[1..].ToLowerInvariant())));
     }
 
     [Fact]
@@ -304,7 +347,7 @@ public sealed class HistoryStoreTests : IDisposable
         Execute(second, "SELECT 'b';");
         var oldKey = _protector.LastKey!;
 
-        first.DeleteAll();
+        Assert.True(first.DeleteAll());
         Assert.NotEqual(oldKey, _protector.LastKey);
         Assert.Empty(second.Search(new HistoryQuery()));
 
@@ -374,6 +417,9 @@ public sealed class HistoryStoreTests : IDisposable
 
         Assert.False(Execute(store, "SELECT 2;"));
         Assert.Equal("history.db was written by a newer version", store.Status.OffReason);
+        Assert.False(store.Delete(1)); // never reported as deleted when it is still there
+        Assert.Null(store.DeleteServer("dev-sql"));
+        Assert.False(store.DeleteAll());
         CloseAll();
         Assert.Equal(before, File.ReadAllBytes(DatabasePath));
         Assert.Empty(SetAside());

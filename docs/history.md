@@ -1,7 +1,7 @@
 # Query history and closed-tab recovery (HIS-001, 002, 004, 007)
 
-- Status: **Approved** (2026-12-19), all six decisions as proposed. Slices 1 and 2 of 4 are built: the store, and
-  recording in SSMS. There is no way to search or reopen from SSMS yet.
+- Status: **Approved** (2026-12-19), all six decisions as proposed. Slices 1 to 3 of 4 are built: the store,
+  recording in SSMS, and the history window. *Reopen closed window* comes next.
 - Covers: automatic snapshots, search, closed-tab recovery, retention and exclusions
 - Leaves out: version comparison (HIS-003), session restoration (HIS-006); crash recovery (HIS-005) stays with SSMS, see
   [What SSMS already does](#what-ssms-already-does)
@@ -89,7 +89,8 @@ Without DPAPI (macOS, Linux) history stays off. There is no unencrypted fallback
   database by a three-part name or `USE` from another connection is not recognised.
 - **A broken file turns recording off** until it is fixed, and so does a setting it does not know, such as `"exlcude"`.
   The other settings files fall back to defaults, but here that would drop your exclusions without telling you.
-- Adding an exclusion does not remove what is already stored. *Delete history for this server* does.
+- Adding an exclusion does not remove what is already stored. *Delete history for this server* does. It also takes
+  copies of those queries that were opened from the history and never connected.
 
 Expired revisions are removed at start-up and hourly, with SQLite's `secure_delete` so freed pages are overwritten.
 Copies in backups or SSD wear-levelling are beyond its reach, though they stay encrypted.
@@ -102,9 +103,11 @@ Copies in backups or SSD wear-levelling are beyond its reach, though they stay e
 | **SQL Companion: Reopen closed window** | Opens the last closed window that was not saved. Repeat for the one before |
 | In the dialog | *Delete this entry*, *Delete history for this server*, *Delete all history*, each after confirmation |
 
-**Opening never runs anything.** The text opens in a new window. The dialog shows the server it came from next to the
-one the new window will use, because running a development script on production is the mistake to prevent. Whether the
-window can open disconnected needs a trial in SSMS; if it can, it will.
+**Opening never runs anything.** The text opens in a new window that is **not
+connected**, because running a development script on production is the mistake to prevent: SSMS asks for a server when
+you run it. The dialog shows the server it came from. SSMS connects new windows by itself unless its script factory's
+public `OpenFileMode` is `Disconnected`, so that is set while the window is created and then put back. If a version of
+SSMS lacks it, nothing is opened and *Copy* remains.
 
 *S1 diagnostics* shows whether history is on, the number of entries, the size, and why recording is off if it is.
 
@@ -134,6 +137,10 @@ SSMS extension                               Engine (sqlwc-lsp, out of process)
   SSMS ends first.
 - A run counts only the connection the window has at that moment. If it has none, SSMS asks for a server next, so the
   event is stored without one, or not at all while exclusions exist.
+- The window itself is asked whether it has a connection. SSMS's "active connection" falls back to Object Explorer's
+  when the window has none, which would file a run under the wrong server and could get past an exclusion.
+- A text is stored once, so its entry shows the latest *known* connection: closing a disconnected copy does not make it
+  forget where it came from.
 - Scripts SSMS runs by itself when it opens them, such as *Select Top 1000 Rows*, are kept when closed or edited, not as
   runs: no Execute command is given for them.
 - Closing SSMS closes every window at once, so the engine finishes writing before it stops, for at most 2 s.
@@ -193,7 +200,24 @@ Slice 2, in SSMS 22.11 on a local server (2026-12-23), with harmless queries:
 | Time for SSMS to close | 3.8 s, within the 1 to 7 s of earlier versions |
 
 An automated test kills the engine between events: ten arrive, in order. Not tried in SSMS itself: exclusions and
-`history.json`, a run without a connection, and the time added to Execute.
+`history.json`, and the time added to Execute.
+
+Slice 3, in SSMS 22.11 with a temporary history of made-up entries (2026-12-23):
+
+| Checked | Result |
+|---|---|
+| Opening the window with no query window and no connection | works; it starts the engine |
+| Opening an entry with a query window and Object Explorer connected | new window disconnected, nothing run |
+| Execute in that window | SSMS asks for a server; recorded as *connection unknown* |
+| A new query window of one's own afterwards | connects as usual |
+| Search, server filter, a match at the end of 240,000 characters, *Copy* | correct |
+| Typing a search and pressing Enter at once | waits, then opens the match |
+| Deleting an entry, a server and everything; Cancel | as confirmed; Cancel deletes nothing |
+
+The trial found five faults, all fixed: Object Explorer's connection taken for the window's (in slice 2 as well), Enter
+opening the previous selection, an entry forgetting its server once reopened, copies outliving *Delete history for this
+server*, and an unreadable selection in the dark theme. Not tried in SSMS: the light theme after that last fix, the
+database and date filters, and *Closed without saving*.
 
 ## Acceptance
 
@@ -214,5 +238,5 @@ Each slice is its own pull request, and is useful or verifiable alone:
 
 1. **Store** (built): encryption, masking, exclusions, retention and settings, with tests. Nothing recorded yet.
 2. **Recording in SSMS** (built, VSIX 0.26.0). The trial passed: F5, Ctrl+E, the toolbar and the menu are each seen, once.
-3. **History dialog**: search, preview, open, delete.
+3. **History dialog** (built, VSIX 0.27.0): search, preview, open, copy, delete. The trial passed: windows open disconnected.
 4. **Reopen closed window**, with a shortcut that clashes with no SSMS default.
