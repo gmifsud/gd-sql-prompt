@@ -306,6 +306,44 @@ public sealed class EngineFormatResult
     public string? Error { get; }
 }
 
+/// <summary>A window's text at a moment worth keeping (HIS-001). Holds the query: never log it.</summary>
+public sealed class EngineHistoryEvent
+{
+    public const string Executed = "executed";
+    public const string Closed = "closed";
+    public const string Edited = "edited";
+
+    /// <param name="text">Read when the event is sent, off the UI thread: from a snapshot, which cannot change.</param>
+    public EngineHistoryEvent(string kind, string windowId, string windowName, Func<string> text, EngineQueryConnection? connection, int? selectionStart = null, int? selectionLength = null, bool isUnsaved = false)
+    {
+        Kind = kind;
+        WindowId = windowId;
+        WindowName = windowName;
+        Text = text;
+        Connection = connection;
+        SelectionStart = selectionStart;
+        SelectionLength = selectionLength;
+        IsUnsaved = isUnsaved;
+    }
+
+    public string Kind { get; }
+
+    public string WindowId { get; }
+
+    public string WindowName { get; }
+
+    public Func<string> Text { get; }
+
+    /// <summary>The window's connection then; null when unknown.</summary>
+    public EngineQueryConnection? Connection { get; }
+
+    public int? SelectionStart { get; }
+
+    public int? SelectionLength { get; }
+
+    public bool IsUnsaved { get; }
+}
+
 public sealed class DocumentText
 {
     public DocumentText(string text, object? tag)
@@ -359,6 +397,12 @@ public sealed class EngineConnection : IDisposable
 
     public const int MaxRestartsPerMinute = 5;
 
+    /// <summary>History events held while the engine is down; the oldest go first beyond this.</summary>
+    public const int MaxQueuedHistory = 50;
+
+    /// <summary>Closing SSMS closes every window at once: how long its last history events may take to be stored.</summary>
+    private static readonly TimeSpan HistoryFlush = TimeSpan.FromSeconds(2);
+
     private readonly Func<ProcessStartInfo> _startInfo;
     private readonly Action<string> _log;
     private readonly TimeSpan _debounce;
@@ -377,6 +421,11 @@ public sealed class EngineConnection : IDisposable
     private bool _failed;
     private Stopwatch? _downtime;
     private double? _lastRestartMs;
+
+    private readonly Queue<EngineHistoryEvent> _history = new();
+    private Task _historySending = Task.CompletedTask;
+    private bool _isSendingHistory;
+    private int _historyDropped;
 
     public EngineConnection(Func<ProcessStartInfo> startInfo, Action<string> log, TimeSpan debounce)
     {
@@ -518,6 +567,18 @@ public sealed class EngineConnection : IDisposable
         Process? process;
         JsonRpc? rpc;
         JobObject? job;
+        Task historySending;
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            historySending = _historySending;
+        }
+
+        historySending.Wait(HistoryFlush);
         lock (_gate)
         {
             if (_disposed)
@@ -817,6 +878,136 @@ public sealed class EngineConnection : IDisposable
             label = item.Label,
             kind = item.Kind,
         })));
+    }
+
+    /// <summary>
+    /// HIS-001: hands the engine a window's text to keep. Returns at once. Events are sent in order, one at a time, and
+    /// each is held until the engine confirms it, so a restart in between loses nothing.
+    /// </summary>
+    public void RecordHistory(EngineHistoryEvent captured)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _failed || captured is null)
+            {
+                return;
+            }
+
+            if (_history.Count >= MaxQueuedHistory)
+            {
+                _history.Dequeue();
+                _historyDropped++;
+            }
+
+            _history.Enqueue(captured);
+            if (!_isSendingHistory)
+            {
+                _isSendingHistory = true;
+                _historySending = Task.Run(SendHistoryAsync);
+            }
+        }
+    }
+
+    private async Task SendHistoryAsync()
+    {
+        while (true)
+        {
+            EngineHistoryEvent next;
+            JsonRpc? rpc;
+            Task ready;
+            lock (_gate)
+            {
+                if (_historyDropped > 0)
+                {
+                    _log($"History: {_historyDropped} event(s) dropped while the engine was unavailable.");
+                    _historyDropped = 0;
+                }
+
+                if (_disposed || _failed || _history.Count == 0)
+                {
+                    _history.Clear();
+                    _isSendingHistory = false;
+                    return;
+                }
+
+                (next, rpc, ready) = (_history.Peek(), _rpc, _ready);
+            }
+
+            var isDone = false;
+            if (rpc is not null)
+            {
+                try
+                {
+                    await ready.ConfigureAwait(false);
+                    await rpc.InvokeWithParameterObjectAsync<bool>("sqlwc/historyRecord", new
+                    {
+                        kind = next.Kind,
+                        windowId = next.WindowId,
+                        windowName = next.WindowName,
+                        text = next.Text(),
+                        selectionStart = next.SelectionStart,
+                        selectionLength = next.SelectionLength,
+                        isUnsaved = next.IsUnsaved,
+                        server = next.Connection?.Server,
+                        database = next.Connection?.Database,
+                        login = next.Connection?.UserName,
+                    }).ConfigureAwait(false);
+                    isDone = true; // kept, or refused on purpose (excluded, off)
+                }
+                catch (RemoteInvocationException exception)
+                {
+                    _log($"History: the engine could not take an event ({exception.GetType().Name}).");
+                    isDone = true; // it would fail again
+                }
+                catch (Exception exception) when (exception is ConnectionLostException or ObjectDisposedException or System.IO.IOException)
+                {
+                }
+            }
+
+            if (isDone)
+            {
+                lock (_gate)
+                {
+                    if (_history.Count > 0 && ReferenceEquals(_history.Peek(), next)) // not if it was dropped meanwhile
+                    {
+                        _history.Dequeue();
+                    }
+                }
+            }
+            else
+            {
+                await Task.Delay(100).ConfigureAwait(false); // restarting
+            }
+        }
+    }
+
+    /// <summary>Whether history is recorded and how much is kept, as one line for diagnostics.</summary>
+    public async Task<string> GetHistoryStatusAsync(CancellationToken cancellationToken)
+    {
+        JsonRpc? rpc;
+        Task ready;
+        lock (_gate)
+        {
+            (rpc, ready) = (_rpc, _ready);
+        }
+
+        if (rpc is null)
+        {
+            return "engine not running";
+        }
+
+        try
+        {
+            await ready.ConfigureAwait(false);
+            var status = await rpc.InvokeWithCancellationAsync<JToken>("sqlwc/historyStatus", null, cancellationToken).ConfigureAwait(false);
+            var state = status?.Value<string>("offReason") is { } reason ? $"off: {reason}" : "on";
+            var notice = status?.Value<string>("notice") is { } message ? $"; {message}" : string.Empty;
+            return $"{state}, {status?.Value<int>("entries")} entries, {(status?.Value<long>("bytes") ?? 0) / 1024} KB{notice}";
+        }
+        catch (Exception exception) when (exception is OperationCanceledException or ConnectionLostException or ObjectDisposedException or RemoteInvocationException or System.IO.IOException)
+        {
+            return "unavailable: " + exception.GetType().Name;
+        }
     }
 
     /// <summary>The engine's catalogue state for <paramref name="uri"/>, as one line for diagnostics.</summary>

@@ -21,6 +21,6 @@ Status values: `not-started` · `spike` · `in-progress` · `done` · `won't-do`
 | Destructive DML without a filter | SQL Prompt docs (current) | SSMS, VS | standard | ANA-005, ANA-007 | All + CLI | [query risk](query-risk.md) evidence | in-progress | `UPDATE`/`DELETE` without an effective `WHERE`; warns, does not block execution; per-user or `--config` severities, no suppressions yet |
 | Find unused variables and parameters | SQL Prompt 8 docs | SSMS, VS | standard | ANA-004 | All | TBD | not-started | — |
 | Smart rename | SQL Prompt docs (current) | SSMS, VS | standard | REF-008 | Standalone, SSMS | Scenario D | not-started | Dynamic SQL references unresolvable |
-| SQL History | SQL Prompt docs (current) | SSMS only | standard | HIS-001, 002, 004, 007 | Standalone, SSMS | [history](history.md) acceptance | in-progress | Encrypted store only; nothing recorded yet. No version comparison (HIS-003) |
+| SQL History | SQL Prompt docs (current) | SSMS only | standard | HIS-001, 002, 004, 007 | Standalone, SSMS | [history](history.md) acceptance | in-progress | Runs, closed windows and pauses are recorded; no search or reopen in SSMS yet. No version comparison (HIS-003) |
 | Tab colouring | SQL Prompt docs (current) | SSMS | standard | ENV-001, ENV-002 | Standalone, SSMS | TBD | not-started | — |
 | Text-to-SQL | SQL Prompt docs (current) | SSMS only | preview | AI-001 | TBD | Scenario E | not-started | — |

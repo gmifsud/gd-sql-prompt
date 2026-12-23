@@ -86,6 +86,11 @@ public sealed class SsmsHostPackage : AsyncPackage
         {
             _modeController = new CompletionModeController(this, dte, JoinableTaskFactory);
             ConnectionTracker.Initialize(dte, JoinableTaskFactory);
+            if (await GetServiceAsync(typeof(SVsRegisterPriorityCommandTarget)) is IVsRegisterPriorityCommandTarget executeTargets)
+            {
+                HistoryRecorder.Register(executeTargets, dte);
+            }
+
             if (CompletionModeSettings.Mode == CompletionMode.Replace)
             {
                 _modeController.ApplyToActiveWindow("package load"); // windows opened before the background load
@@ -225,6 +230,18 @@ public sealed class SsmsHostPackage : AsyncPackage
         return ($"{status} · window: {connection?.ToString() ?? "not a connected query window"}", $"{state} {objects} · authentication {auth}".TrimEnd());
     }
 
+    private string DescribeHistory()
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        if (!EngineHost.IsCreated)
+        {
+            return "engine not started";
+        }
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        return JoinableTaskFactory.Run(() => EngineHost.Engine.GetHistoryStatusAsync(timeout.Token));
+    }
+
     /// <summary>Format SQL (Ctrl+K, Ctrl+Y): selection or document, through the engine; one undo step.</summary>
     private void OnFormatSql(object sender, EventArgs e)
     {
@@ -309,6 +326,7 @@ public sealed class SsmsHostPackage : AsyncPackage
 
         var bindings = dte is null ? "  (DTE unavailable)" : KeyBindingReport.Describe(dte, CommandSet);
         var (catalogue, catalogueRedacted) = DescribeCatalogue(dte);
+        var history = DescribeHistory();
 
         string Summary(bool redact) =>
             $"SQL Companion {BuildInfo.Extension} · {DescribeEngineBuild()}{Environment.NewLine}{Environment.NewLine}" +
@@ -321,6 +339,7 @@ public sealed class SsmsHostPackage : AsyncPackage
             $"Commands and key bindings (step 4):{Environment.NewLine}{bindings}{Environment.NewLine}{Environment.NewLine}" +
             $"Schema catalogue (step 9): {(redact ? catalogueRedacted : catalogue)}{Environment.NewLine}{Environment.NewLine}" +
             $"Snippets: last expansion {SnippetExpander.LastOutcome ?? "none yet (type a shortcut such as ssf, then Tab)"}{Environment.NewLine}{Environment.NewLine}" +
+            $"Query history: {history}{Environment.NewLine}{Environment.NewLine}" +
             $"Active connection (step 6):{Environment.NewLine}{ConnectionProbe.Describe(dte, redact)}{Environment.NewLine}{Environment.NewLine}" +
             $"Full log: {SpikeLog.FilePath}";
 

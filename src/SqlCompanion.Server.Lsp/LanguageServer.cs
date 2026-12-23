@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Text.Json;
 using SqlCompanion.Engine;
 using SqlCompanion.Engine.Binding;
+using SqlCompanion.History;
 using StreamJsonRpc;
 
 namespace SqlCompanion.Server.Lsp;
@@ -27,6 +28,7 @@ public sealed class LanguageServer : IDisposable
     private readonly IWildcardExpansionService? wildcards;
     private readonly IColumnPickerService? columns;
     private readonly UsageHistory? usage;
+    private readonly HistoryStore? history;
     private readonly DocumentStore _documents = new();
     private readonly ConcurrentDictionary<string, int> _analysisGeneration = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _publishing = new(1, 1);
@@ -34,8 +36,9 @@ public sealed class LanguageServer : IDisposable
     private bool _shutdownRequested;
 
     public LanguageServer(ICompletionService completion, IFormattingService formatting, IDiagnosticService diagnostics, DocumentConnections? connections = null, ISignatureHelpService? signatures = null, IWildcardExpansionService? wildcards = null,
-        IColumnPickerService? columns = null, UsageHistory? usage = null)
+        IColumnPickerService? columns = null, UsageHistory? usage = null, HistoryStore? history = null)
     {
+        this.history = history;
         this.usage = usage;
         this.signatures = signatures;
         this.columns = columns;
@@ -51,7 +54,11 @@ public sealed class LanguageServer : IDisposable
         }
     }
 
-    public void Dispose() => _publishing.Dispose();
+    public void Dispose()
+    {
+        _publishing.Dispose();
+        history?.Dispose();
+    }
 
     /// <summary>Set by the host after the JSON-RPC connection is created; used for server→client notifications.</summary>
     public JsonRpc? Client { get; set; }
@@ -187,6 +194,51 @@ public sealed class LanguageServer : IDisposable
         {
             usage.Record(kind, label);
         }
+    }
+
+    /// <summary>
+    /// HIS-001: keeps a window's text. Answers once it is stored, so the host can hold it until then. Off the dispatch
+    /// path, as are the other history requests: a long search must not delay completion.
+    /// </summary>
+    [JsonRpcMethod("sqlwc/historyRecord", UseSingleObjectParameterDeserialization = true)]
+    public async Task<bool> HistoryRecordAsync(HistoryRecordParams parameters)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        HistoryEventKind? kind = parameters.Kind switch
+        {
+            "executed" => HistoryEventKind.Executed,
+            "closed" => HistoryEventKind.Closed,
+            "edited" => HistoryEventKind.Edited,
+            _ => null,
+        };
+        if (history is null || kind is null || parameters.Text is null || parameters.WindowId is null)
+        {
+            return false;
+        }
+
+        var connection = parameters.Server is null || parameters.Database is null
+            ? null
+            : new HistoryConnection(parameters.Server, parameters.Database, parameters.Login ?? string.Empty);
+        var capture = new HistoryCapture(kind.Value, parameters.WindowId, parameters.WindowName ?? string.Empty, parameters.Text, connection)
+        {
+            Selection = parameters is { SelectionStart: >= 0 and var start, SelectionLength: > 0 and var length } && length <= parameters.Text.Length - start
+                ? new TextSpan(start, length)
+                : null,
+            IsUnsaved = parameters.IsUnsaved,
+        };
+        return await Task.Run(() => history.Record(capture)).ConfigureAwait(false);
+    }
+
+    [JsonRpcMethod("sqlwc/historyStatus")]
+    public async Task<LspHistoryStatus> HistoryStatusAsync()
+    {
+        if (history is null)
+        {
+            return new LspHistoryStatus("not available in this engine", null, 0, 0);
+        }
+
+        var status = await Task.Run(() => history.Status).ConfigureAwait(false);
+        return new LspHistoryStatus(status.OffReason, status.Notice, status.Entries, status.Bytes);
     }
 
     /// <summary>CMP-005: the signature of the call around the caret; null outside a known call.</summary>

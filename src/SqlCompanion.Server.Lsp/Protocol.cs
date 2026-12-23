@@ -73,6 +73,31 @@ public sealed record SetConnectionParams(
         $"{Server}/{Database} ({Authentication}{(Password is null ? string.Empty : ", password supplied")}{(AccessToken is null ? string.Empty : ", token supplied")})";
 }
 
+/// <summary>
+/// <c>sqlwc/historyRecord</c> (HIS-001): a window's text at a moment worth keeping. It carries its own text and
+/// connection, since the window may be gone, or connected elsewhere, when it arrives. The result says whether it was kept.
+/// </summary>
+/// <param name="Kind"><c>executed</c>, <c>closed</c> or <c>edited</c>.</param>
+/// <param name="WindowId">Identifies the window while it is open.</param>
+/// <param name="WindowName">Its title or file name.</param>
+/// <param name="Text">Its whole text.</param>
+/// <param name="SelectionStart">The part that ran; null for all of it.</param>
+/// <param name="SelectionLength">Length of that part.</param>
+/// <param name="IsUnsaved">It has changes that are not in a file.</param>
+/// <param name="Server">Its server; null when unknown.</param>
+/// <param name="Database">Its database; null when unknown.</param>
+/// <param name="Login">Its login, if one is named.</param>
+public sealed record HistoryRecordParams(
+    string Kind, string WindowId, string WindowName, string Text, int? SelectionStart = null, int? SelectionLength = null,
+    bool IsUnsaved = false, string? Server = null, string? Database = null, string? Login = null)
+{
+    /// <summary>Never prints the query (a record prints every member by default).</summary>
+    public override string ToString() => $"history {Kind}, {Text?.Length} characters";
+}
+
+/// <summary><c>sqlwc/historyStatus</c> result: why nothing is recorded (null when it is), a notice, and how much is kept.</summary>
+public sealed record LspHistoryStatus(string? OffReason, string? Notice, int Entries, long Bytes);
+
 public sealed record CatalogueStatusParams(TextDocumentIdentifier TextDocument);
 
 /// <summary><c>sqlwc/catalogueStatus</c> result. <c>State</c>: no-connection, unsupported, loading, failed, refreshing or ready.</summary>

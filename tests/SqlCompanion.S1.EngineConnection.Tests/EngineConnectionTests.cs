@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
+using SqlCompanion.History;
 using SqlCompanion.Server.Lsp;
 using SqlCompanion.Spikes.S1.Engine;
 
@@ -34,6 +35,8 @@ public sealed class EngineConnectionTests : IDisposable
         info.Environment["SQLCOMPANION_CATALOGUE_STORE"] = "off"; // tests never write to the user's profile
         info.Environment["SQLCOMPANION_USAGE_HISTORY"] = Path.Combine(_profile, "usage.json");
         info.Environment["SQLCOMPANION_RANKING"] = Path.Combine(_profile, "ranking.json");
+        info.Environment["SQLCOMPANION_HISTORY"] = HistoryPath;
+        info.Environment["SQLCOMPANION_HISTORY_SETTINGS"] = Path.Combine(_profile, "history.json");
         return info;
     }
 
@@ -44,6 +47,8 @@ public sealed class EngineConnectionTests : IDisposable
         engine.Ready += _ => _ready.Release();
         return engine;
     }
+
+    private string HistoryPath => Path.Combine(_profile, "history.db");
 
     private DocumentText Capture() => new(_text, Interlocked.Increment(ref _snapshot));
 
@@ -400,6 +405,67 @@ public sealed class EngineConnectionTests : IDisposable
 
         Assert.Equal(2, _log.Count(l => l.StartsWith("Connection for", StringComparison.Ordinal)));
     }
+
+    [Fact]
+    public async Task History_ReachesTheStore_InOrder_EvenAcrossACrash()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "History needs DPAPI.");
+        _engine.EnsureStarted();
+        Assert.True(_ready.Wait(Timeout, TestContext.Current.CancellationToken));
+        Assert.StartsWith("on, 0 entries", await _engine.GetHistoryStatusAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
+
+        _engine.RecordHistory(Event("SELECT 1"));
+        Process.GetProcessById(_engine.ProcessId!.Value).Kill();
+        for (var i = 2; i <= 10; i++)
+        {
+            _engine.RecordHistory(Event($"SELECT {i}"));
+        }
+
+        Assert.True(_ready.Wait(Timeout, TestContext.Current.CancellationToken), "engine did not restart: " + string.Join(" | ", _log));
+        _engine.Dispose(); // waits for what is queued
+
+        using var store = OpenHistory();
+        Assert.Equal(Enumerable.Range(1, 10).Reverse().Select(i => $"SELECT {i}"), store.Search(new HistoryQuery()).Select(e => e.FirstLine));
+        Assert.DoesNotContain(_log, line => line.Contains("SELECT", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Dispose_StoresWhatWasJustCaptured()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "History needs DPAPI.");
+        _engine.EnsureStarted();
+        for (var i = 0; i < 30; i++)
+        {
+            _engine.RecordHistory(Event($"SELECT {i}", EngineHistoryEvent.Closed)); // SSMS closing with thirty windows open
+        }
+
+        _engine.Dispose();
+
+        using var store = OpenHistory();
+        Assert.Equal(30, store.Search(new HistoryQuery()).Length);
+    }
+
+    [Fact]
+    public void History_WithoutAnEngine_NeitherBlocksNorHoldsUpClosing()
+    {
+        using var broken = Create(() => new ProcessStartInfo(Path.Combine(Path.GetTempPath(), "does-not-exist", "sqlwc-lsp")));
+        broken.EnsureStarted();
+        var watch = Stopwatch.StartNew();
+        for (var i = 0; i < 200; i++)
+        {
+            broken.RecordHistory(Event($"SELECT {i}"));
+        }
+
+        Assert.InRange(watch.ElapsedMilliseconds, 0, 250);
+        broken.Dispose();
+        Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(5));
+        Assert.Contains(_log, line => line.Contains("dropped", StringComparison.Ordinal));
+    }
+
+    private static EngineHistoryEvent Event(string text, string kind = EngineHistoryEvent.Executed) =>
+        new(kind, "w1", "q.sql", () => text, new EngineQueryConnection("srv", "db", "windows", true, true));
+
+    private HistoryStore OpenHistory() => new(HistoryPath, () => HistorySettings.Default, KeyProtector.ForCurrentUser());
 
     private async Task WaitForStatusAsync(string expectedPrefix)
     {

@@ -37,7 +37,7 @@ src/
   SqlCompanion.Engine.Analysis       diagnostics and rules
   SqlCompanion.Engine.Metadata       catalogue snapshot, provider contract, catalogue cache
   SqlCompanion.Metadata.SqlServer    SQL Server / Azure SQL catalogue provider
-  SqlCompanion.History.Sqlite        encrypted local query history (not used by a host yet)
+  SqlCompanion.History.Sqlite        encrypted local query history
   SqlCompanion.Server.Lsp            sqlwc-lsp — Language Server over stdio
   SqlCompanion.Cli                   sqlwc — command-line tools
 tests/

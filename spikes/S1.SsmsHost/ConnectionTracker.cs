@@ -69,6 +69,7 @@ internal static class ConnectionTracker
             return;
         }
 
+        HistoryRecorder.Connected(uri, connection);
         if (connection.Authentication != "entra")
         {
             EngineHost.Engine.SetConnection(uri, connection);
@@ -127,7 +128,7 @@ internal static class ConnectionTracker
         return contract.GetProperty("UserId")?.GetValue(renewable) as string;
     }
 
-    private static string? ActiveDocumentUri()
+    internal static string? ActiveDocumentUri()
     {
         ThreadHelper.ThrowIfNotOnUIThread();
         try

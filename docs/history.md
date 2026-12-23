@@ -1,6 +1,7 @@
 # Query history and closed-tab recovery (HIS-001, 002, 004, 007)
 
-- Status: **Approved** (2026-12-19), all six decisions as proposed. Slice 1 of 4 is built: the store. Nothing is recorded yet.
+- Status: **Approved** (2026-12-19), all six decisions as proposed. Slices 1 and 2 of 4 are built: the store, and
+  recording in SSMS. There is no way to search or reopen from SSMS yet.
 - Covers: automatic snapshots, search, closed-tab recovery, retention and exclusions
 - Leaves out: version comparison (HIS-003), session restoration (HIS-006); crash recovery (HIS-005) stays with SSMS, see
   [What SSMS already does](#what-ssms-already-does)
@@ -129,7 +130,12 @@ SSMS extension                               Engine (sqlwc-lsp, out of process)
 
 - **Running a query is never delayed.** The extension sees the Execute command in the same place it sees Ctrl+Space,
   passes it on at once, and posts the editor's immutable snapshot in the background.
-- If the engine is restarting, up to 50 events wait in memory. They are lost if SSMS ends first.
+- Each event is held until the engine confirms it. If the engine is restarting, up to 50 wait in memory; they are lost if
+  SSMS ends first.
+- A run counts only the connection the window has at that moment. If it has none, SSMS asks for a server next, so the
+  event is stored without one, or not at all while exclusions exist.
+- Scripts SSMS runs by itself when it opens them, such as *Select Top 1000 Rows*, are kept when closed or edited, not as
+  runs: no Execute command is given for them.
 - Closing SSMS closes every window at once, so the engine finishes writing before it stops, for at most 2 s.
 - Several SSMS instances share the file (WAL mode and a busy timeout, as for `catalogue.db`).
 - Storage is its own project, `SqlCompanion.History.Sqlite`.
@@ -174,6 +180,21 @@ in-memory estimate (108 ms) had hidden both.
 bound to their id, broken settings read as defaults, unknown connections recorded, a selection not moved by masking)
 are each caught by at least one.
 
+Slice 2, in SSMS 22.11 on a local server (2026-12-23), with harmless queries:
+
+| Checked | Result |
+|---|---|
+| F5, Ctrl+E, toolbar, *Query → Execute* | each recorded once; the query ran normally |
+| F5 with a selection, and again from the results grid | the whole text, with the part that ran |
+| A new window left alone after typing | recorded after the 30 s pause |
+| A window closed without saving; SSMS closed with two open | all three recorded as closed and unsaved |
+| `DECLARE @pwd … = '…'` | stored as `'***'` |
+| Byte search of `history.db` and the log for the text and the password | nothing found |
+| Time for SSMS to close | 3.8 s, within the 1 to 7 s of earlier versions |
+
+An automated test kills the engine between events: ten arrive, in order. Not tried in SSMS itself: exclusions and
+`history.json`, a run without a connection, and the time added to Execute.
+
 ## Acceptance
 
 1. Run a query, close the window without saving, and *Reopen closed window* brings back the exact text without running it.
@@ -192,7 +213,6 @@ are each caught by at least one.
 Each slice is its own pull request, and is useful or verifiable alone:
 
 1. **Store** (built): encryption, masking, exclusions, retention and settings, with tests. Nothing recorded yet.
-2. **Recording in SSMS**. Starts with a trial that the Execute command is seen however it is invoked (F5, Ctrl+E, the
-   toolbar, the menu). If it is not, this design comes back for review.
+2. **Recording in SSMS** (built, VSIX 0.26.0). The trial passed: F5, Ctrl+E, the toolbar and the menu are each seen, once.
 3. **History dialog**: search, preview, open, delete.
 4. **Reopen closed window**, with a shortcut that clashes with no SSMS default.
