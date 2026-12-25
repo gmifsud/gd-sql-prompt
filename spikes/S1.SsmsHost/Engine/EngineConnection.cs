@@ -306,6 +306,106 @@ public sealed class EngineFormatResult
     public string? Error { get; }
 }
 
+/// <summary>A window's text at a moment worth keeping (HIS-001). Holds the query: never log it.</summary>
+public sealed class EngineHistoryEvent
+{
+    public const string Executed = "executed";
+    public const string Closed = "closed";
+    public const string Edited = "edited";
+
+    /// <param name="text">Read when the event is sent, off the UI thread: from a snapshot, which cannot change.</param>
+    public EngineHistoryEvent(string kind, string windowId, string windowName, Func<string> text, EngineQueryConnection? connection, int? selectionStart = null, int? selectionLength = null, bool isUnsaved = false)
+    {
+        Kind = kind;
+        WindowId = windowId;
+        WindowName = windowName;
+        Text = text;
+        Connection = connection;
+        SelectionStart = selectionStart;
+        SelectionLength = selectionLength;
+        IsUnsaved = isUnsaved;
+    }
+
+    public string Kind { get; }
+
+    public string WindowId { get; }
+
+    public string WindowName { get; }
+
+    public Func<string> Text { get; }
+
+    /// <summary>The window's connection then; null when unknown.</summary>
+    public EngineQueryConnection? Connection { get; }
+
+    public int? SelectionStart { get; }
+
+    public int? SelectionLength { get; }
+
+    public bool IsUnsaved { get; }
+}
+
+/// <summary>What to look for in the history (HIS-002): all terms must match, null means any.</summary>
+public sealed class EngineHistoryQuery
+{
+    public string? Text { get; set; }
+
+    public string? Server { get; set; }
+
+    public string? Database { get; set; }
+
+    public DateTimeOffset? From { get; set; }
+
+    public bool ClosedUnsavedOnly { get; set; }
+
+    /// <summary>The newest this many.</summary>
+    public int Limit { get; set; } = 200;
+}
+
+/// <summary>One text in the history, with its latest matching event. Holds names and SQL: never log it.</summary>
+public sealed class EngineHistoryEntry
+{
+    public EngineHistoryEntry(long id, string kind, DateTimeOffset at, string windowName, string? server, string? database, string firstLine, bool isMasked, int times)
+    {
+        Id = id;
+        Kind = kind;
+        At = at;
+        WindowName = windowName;
+        Server = server;
+        Database = database;
+        FirstLine = firstLine;
+        IsMasked = isMasked;
+        Times = times;
+    }
+
+    public long Id { get; }
+
+    /// <summary>One of the kinds of <see cref="EngineHistoryEvent"/>.</summary>
+    public string Kind { get; }
+
+    public DateTimeOffset At { get; }
+
+    public string WindowName { get; }
+
+    /// <summary>Null when the connection was unknown.</summary>
+    public string? Server { get; }
+
+    public string? Database { get; }
+
+    public string FirstLine { get; }
+
+    /// <summary>Passwords were replaced before it was stored.</summary>
+    public bool IsMasked { get; }
+
+    public int Times { get; }
+}
+
+public enum EngineHistoryScope
+{
+    Entry,
+    Server,
+    All,
+}
+
 public sealed class DocumentText
 {
     public DocumentText(string text, object? tag)
@@ -359,6 +459,16 @@ public sealed class EngineConnection : IDisposable
 
     public const int MaxRestartsPerMinute = 5;
 
+    /// <summary>History events held while the engine is down; the oldest go first beyond this.</summary>
+    public const int MaxQueuedHistory = 50;
+
+    /// <summary>How often an event is offered again when the store cannot take it just then, and how long apart.</summary>
+    private const int HistoryAttempts = 5;
+    private static readonly TimeSpan HistoryRetry = TimeSpan.FromSeconds(1);
+
+    /// <summary>Closing SSMS closes every window at once: how long its last history events may take to be stored.</summary>
+    private static readonly TimeSpan HistoryFlush = TimeSpan.FromSeconds(2);
+
     private readonly Func<ProcessStartInfo> _startInfo;
     private readonly Action<string> _log;
     private readonly TimeSpan _debounce;
@@ -377,6 +487,11 @@ public sealed class EngineConnection : IDisposable
     private bool _failed;
     private Stopwatch? _downtime;
     private double? _lastRestartMs;
+
+    private readonly Queue<EngineHistoryEvent> _history = new();
+    private Task _historySending = Task.CompletedTask;
+    private bool _isSendingHistory;
+    private int _historyDropped;
 
     public EngineConnection(Func<ProcessStartInfo> startInfo, Action<string> log, TimeSpan debounce)
     {
@@ -518,6 +633,18 @@ public sealed class EngineConnection : IDisposable
         Process? process;
         JsonRpc? rpc;
         JobObject? job;
+        Task historySending;
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            historySending = _historySending;
+        }
+
+        historySending.Wait(HistoryFlush);
         lock (_gate)
         {
             if (_disposed)
@@ -817,6 +944,275 @@ public sealed class EngineConnection : IDisposable
             label = item.Label,
             kind = item.Kind,
         })));
+    }
+
+    /// <summary>
+    /// HIS-001: hands the engine a window's text to keep. Returns at once. Events are sent in order, one at a time, and
+    /// each is held until the engine confirms it, so a restart in between loses nothing.
+    /// </summary>
+    public void RecordHistory(EngineHistoryEvent captured)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _failed || captured is null)
+            {
+                return;
+            }
+
+            if (_history.Count >= MaxQueuedHistory)
+            {
+                _history.Dequeue();
+                _historyDropped++;
+            }
+
+            _history.Enqueue(captured);
+            if (!_isSendingHistory)
+            {
+                _isSendingHistory = true;
+                _historySending = Task.Run(SendHistoryAsync);
+            }
+        }
+    }
+
+    private async Task SendHistoryAsync()
+    {
+        var failures = 0; // of the event at the front
+        while (true)
+        {
+            EngineHistoryEvent next;
+            JsonRpc? rpc;
+            Task ready;
+            lock (_gate)
+            {
+                if (_historyDropped > 0)
+                {
+                    _log($"History: {_historyDropped} event(s) dropped while the engine was unavailable.");
+                    _historyDropped = 0;
+                }
+
+                if (_disposed || _failed || _history.Count == 0)
+                {
+                    _history.Clear();
+                    _isSendingHistory = false;
+                    return;
+                }
+
+                (next, rpc, ready) = (_history.Peek(), _rpc, _ready);
+            }
+
+            var isDone = false;
+            if (rpc is not null)
+            {
+                try
+                {
+                    await ready.ConfigureAwait(false);
+                    var outcome = await rpc.InvokeWithParameterObjectAsync<string>("sqlwc/historyRecord", new
+                    {
+                        kind = next.Kind,
+                        windowId = next.WindowId,
+                        windowName = next.WindowName,
+                        text = next.Text(),
+                        selectionStart = next.SelectionStart,
+                        selectionLength = next.SelectionLength,
+                        isUnsaved = next.IsUnsaved,
+                        server = next.Connection?.Server,
+                        database = next.Connection?.Database,
+                        login = next.Connection?.UserName,
+                    }).ConfigureAwait(false);
+                    if (outcome == "failed" && ++failures < HistoryAttempts)
+                    {
+                        await Task.Delay(HistoryRetry).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    if (outcome == "failed")
+                    {
+                        _log("History: an event was dropped, as it could not be stored.");
+                    }
+
+                    isDone = true; // kept, or refused on purpose (excluded, off)
+                }
+                catch (RemoteInvocationException exception)
+                {
+                    _log($"History: the engine could not take an event ({exception.GetType().Name}).");
+                    isDone = true; // it would fail again
+                }
+                catch (Exception exception) when (exception is ConnectionLostException or ObjectDisposedException or System.IO.IOException)
+                {
+                }
+            }
+
+            if (isDone)
+            {
+                failures = 0;
+                lock (_gate)
+                {
+                    if (_history.Count > 0 && ReferenceEquals(_history.Peek(), next)) // not if it was dropped meanwhile
+                    {
+                        _history.Dequeue();
+                    }
+                }
+            }
+            else
+            {
+                await Task.Delay(100).ConfigureAwait(false); // restarting
+            }
+        }
+    }
+
+    /// <summary>Whether history is recorded and how much is kept, as one line for diagnostics.</summary>
+    public async Task<string> GetHistoryStatusAsync(CancellationToken cancellationToken)
+    {
+        JsonRpc? rpc;
+        Task ready;
+        lock (_gate)
+        {
+            (rpc, ready) = (_rpc, _ready);
+        }
+
+        if (rpc is null)
+        {
+            return "engine not running";
+        }
+
+        try
+        {
+            await WhenReadyAsync(ready, cancellationToken).ConfigureAwait(false);
+            var status = await rpc.InvokeWithCancellationAsync<JToken>("sqlwc/historyStatus", null, cancellationToken).ConfigureAwait(false);
+            var state = status?.Value<string>("offReason") is { } reason ? $"off: {reason}" : "on";
+            var notice = status?.Value<string>("notice") is { } message ? $"; {message}" : string.Empty;
+            return $"{state}, {status?.Value<int>("entries")} entries, {(status?.Value<long>("bytes") ?? 0) / 1024} KB{notice}";
+        }
+        catch (Exception exception) when (exception is OperationCanceledException or ConnectionLostException or ObjectDisposedException or RemoteInvocationException or System.IO.IOException)
+        {
+            return "unavailable: " + exception.GetType().Name;
+        }
+    }
+
+    /// <summary>HIS-002: the newest matching entries, or why there is no answer. Starts the engine if needed.</summary>
+    public async Task<(IReadOnlyList<EngineHistoryEntry> Entries, string? Problem)> SearchHistoryAsync(EngineHistoryQuery query, CancellationToken cancellationToken)
+    {
+        var (result, problem) = await AskHistoryAsync("sqlwc/historySearch", new
+        {
+            text = query.Text,
+            server = query.Server,
+            database = query.Database,
+            from = query.From?.ToUnixTimeMilliseconds(),
+            closedUnsavedOnly = query.ClosedUnsavedOnly,
+            limit = query.Limit,
+        }, cancellationToken).ConfigureAwait(false);
+        var entries = (result as JArray ?? new JArray()).Select(e => new EngineHistoryEntry(
+            e.Value<long>("id"),
+            e.Value<string>("kind") ?? string.Empty,
+            DateTimeOffset.FromUnixTimeMilliseconds(e.Value<long>("at")).ToLocalTime(),
+            e.Value<string>("windowName") ?? string.Empty,
+            e.Value<string>("server"),
+            e.Value<string>("database"),
+            e.Value<string>("firstLine") ?? string.Empty,
+            e.Value<bool>("isMasked"),
+            e.Value<int>("times"))).ToList();
+        return (entries, problem);
+    }
+
+    /// <summary>An entry's whole text, or why there is none.</summary>
+    public async Task<(string? Text, string? Problem)> GetHistoryTextAsync(long id, CancellationToken cancellationToken)
+    {
+        var (result, problem) = await AskHistoryAsync("sqlwc/historyGet", new { id }, cancellationToken).ConfigureAwait(false);
+        var text = (result as JObject)?.Value<string>("text");
+        return (text, problem ?? (text is null ? "this entry is no longer in the history" : null));
+    }
+
+    /// <summary>
+    /// HIS-004: the window closed last with unsaved changes, leaving out what was reopened already. All null when there is
+    /// none. Closing a reopened window makes a new entry, so it can be reopened again.
+    /// </summary>
+    public async Task<(EngineHistoryEntry? Entry, string? Text, string? Problem)> GetLastClosedAsync(ICollection<long> reopened, CancellationToken cancellationToken)
+    {
+        // Newest first, so at most the reopened ones come before it.
+        var query = new EngineHistoryQuery { ClosedUnsavedOnly = true, Limit = reopened.Count + 1 };
+        var (entries, problem) = await SearchHistoryAsync(query, cancellationToken).ConfigureAwait(false);
+        if (entries.FirstOrDefault(e => !reopened.Contains(e.Id)) is not { } entry)
+        {
+            return (null, null, problem);
+        }
+
+        (var text, problem) = await GetHistoryTextAsync(entry.Id, cancellationToken).ConfigureAwait(false);
+        return (entry, text, problem);
+    }
+
+    /// <summary>The servers and databases with entries; none when the engine cannot say.</summary>
+    public async Task<IReadOnlyList<(string Server, string Database)>> GetHistoryPlacesAsync(CancellationToken cancellationToken)
+    {
+        var (result, _) = await AskHistoryAsync("sqlwc/historyPlaces", null, cancellationToken).ConfigureAwait(false);
+        return (result as JArray ?? new JArray()).Select(p => (p.Value<string>("server") ?? string.Empty, p.Value<string>("database") ?? string.Empty)).ToList();
+    }
+
+    /// <summary>HIS-007: null when it is gone, otherwise why not.</summary>
+    public async Task<string?> DeleteHistoryAsync(EngineHistoryScope scope, long? id, string? server, CancellationToken cancellationToken)
+    {
+        // What was captured before must be stored first, or it would come back afterwards.
+        if (!await IsHistorySentAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return "recent queries are still being stored; try again in a moment";
+        }
+
+        var (result, problem) = await AskHistoryAsync("sqlwc/historyDelete", new { scope = scope.ToString().ToLowerInvariant(), id, server }, cancellationToken).ConfigureAwait(false);
+        return problem ?? (result?.Type == JTokenType.Boolean && result.Value<bool>() ? null : "not everything could be removed from the history file, perhaps because another SSMS is using it; try again in a moment");
+    }
+
+    private async Task<bool> IsHistorySentAsync(CancellationToken cancellationToken)
+    {
+        EnsureStarted();
+        Task sending;
+        lock (_gate)
+        {
+            sending = _historySending;
+        }
+
+        await Task.WhenAny(sending, Task.Delay(Timeout.Infinite, cancellationToken)).ConfigureAwait(false);
+        return sending.IsCompleted;
+    }
+
+    /// <summary>Waits for the handshake, but no longer than the caller does: an engine can hang while starting.</summary>
+    private static async Task WhenReadyAsync(Task ready, CancellationToken cancellationToken)
+    {
+        await Task.WhenAny(ready, Task.Delay(Timeout.Infinite, cancellationToken)).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    private async Task<(JToken? Result, string? Problem)> AskHistoryAsync(string method, object? parameters, CancellationToken cancellationToken)
+    {
+        EnsureStarted(); // the history can be opened before any query window
+        JsonRpc? rpc;
+        Task ready;
+        Task sending;
+        lock (_gate)
+        {
+            (rpc, ready, sending) = (_rpc, _ready, _historySending);
+        }
+
+        if (rpc is null)
+        {
+            return (null, "the engine is not running");
+        }
+
+        try
+        {
+            await WhenReadyAsync(ready, cancellationToken).ConfigureAwait(false);
+            await Task.WhenAny(sending, Task.Delay(HistoryFlush, cancellationToken)).ConfigureAwait(false); // so a window closed just now is included
+            var result = parameters is null
+                ? await rpc.InvokeWithCancellationAsync<JToken>(method, null, cancellationToken).ConfigureAwait(false)
+                : await rpc.InvokeWithParameterObjectAsync<JToken>(method, parameters, cancellationToken).ConfigureAwait(false);
+            return (result, null);
+        }
+        catch (OperationCanceledException)
+        {
+            return (null, "timed out");
+        }
+        catch (Exception exception) when (exception is ConnectionLostException or ObjectDisposedException or RemoteInvocationException or System.IO.IOException)
+        {
+            return (null, "the engine connection failed: " + exception.GetType().Name);
+        }
     }
 
     /// <summary>The engine's catalogue state for <paramref name="uri"/>, as one line for diagnostics.</summary>

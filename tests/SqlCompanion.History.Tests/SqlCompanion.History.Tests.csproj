@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SqlCompanion.History.Sqlite\SqlCompanion.History.Sqlite.csproj" />
+  </ItemGroup>
+</Project>

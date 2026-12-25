@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Encrypted local query history (docs/history.md). -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SqlCompanion.Engine.Binding\SqlCompanion.Engine.Binding.csproj" />
+    <ProjectReference Include="..\SqlCompanion.Engine.Syntax\SqlCompanion.Engine.Syntax.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="SqlCompanion.History.Tests" />
+  </ItemGroup>
+</Project>

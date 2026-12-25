@@ -14,6 +14,7 @@
     <ProjectReference Include="..\SqlCompanion.Engine.Binding\SqlCompanion.Engine.Binding.csproj" />
     <ProjectReference Include="..\SqlCompanion.Engine.Formatting\SqlCompanion.Engine.Formatting.csproj" />
     <ProjectReference Include="..\SqlCompanion.Engine.Snippets\SqlCompanion.Engine.Snippets.csproj" />
+    <ProjectReference Include="..\SqlCompanion.History.Sqlite\SqlCompanion.History.Sqlite.csproj" />
     <ProjectReference Include="..\SqlCompanion.Metadata.Sqlite\SqlCompanion.Metadata.Sqlite.csproj" />
     <ProjectReference Include="..\SqlCompanion.Metadata.SqlServer\SqlCompanion.Metadata.SqlServer.csproj" />
   </ItemGroup>

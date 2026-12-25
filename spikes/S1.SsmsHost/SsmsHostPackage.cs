@@ -19,7 +19,7 @@ namespace SqlCompanion.Spikes.S1;
 /// </summary>
 [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
 [Guid(PackageGuidString)]
-[ProvideMenuResource("Menus.ctmenu", 3)] // bumped so SSMS re-merges menus and default key bindings
+[ProvideMenuResource("Menus.ctmenu", 5)] // bumped so SSMS re-merges menus and default key bindings
 [ProvideAutoLoad(VSConstants.UICONTEXT.ShellInitialized_string, PackageAutoLoadFlags.BackgroundLoad)]
 public sealed class SsmsHostPackage : AsyncPackage
 {
@@ -32,6 +32,8 @@ public sealed class SsmsHostPackage : AsyncPackage
     private const int FormatSqlCommandId = 0x0102;
     private const int ExpandWildcardsCommandId = 0x0103;
     private const int PickColumnsCommandId = 0x0104;
+    private const int QueryHistoryCommandId = 0x0105;
+    private const int ReopenClosedCommandId = 0x0106;
 
     private string _hostDescription = "(not captured)";
     private CompletionModeController? _modeController;
@@ -75,6 +77,8 @@ public sealed class SsmsHostPackage : AsyncPackage
             commands.AddCommand(new MenuCommand(OnFormatSql, new CommandID(CommandSet, FormatSqlCommandId)));
             commands.AddCommand(new MenuCommand(OnExpandWildcards, new CommandID(CommandSet, ExpandWildcardsCommandId)));
             commands.AddCommand(new MenuCommand(OnPickColumns, new CommandID(CommandSet, PickColumnsCommandId)));
+            commands.AddCommand(new MenuCommand(OnQueryHistory, new CommandID(CommandSet, QueryHistoryCommandId)));
+            commands.AddCommand(new MenuCommand(OnReopenClosed, new CommandID(CommandSet, ReopenClosedCommandId)));
             SpikeLog.Info($"Commands registered: Tools > SQL Companion: S1 diagnostics / completion mode (current: {CompletionModeSettings.Mode}) / format SQL.");
         }
         else
@@ -86,6 +90,11 @@ public sealed class SsmsHostPackage : AsyncPackage
         {
             _modeController = new CompletionModeController(this, dte, JoinableTaskFactory);
             ConnectionTracker.Initialize(dte, JoinableTaskFactory);
+            if (await GetServiceAsync(typeof(SVsRegisterPriorityCommandTarget)) is IVsRegisterPriorityCommandTarget executeTargets)
+            {
+                HistoryRecorder.Register(executeTargets, dte);
+            }
+
             if (CompletionModeSettings.Mode == CompletionMode.Replace)
             {
                 _modeController.ApplyToActiveWindow("package load"); // windows opened before the background load
@@ -188,7 +197,7 @@ public sealed class SsmsHostPackage : AsyncPackage
     }
 
     /// <summary>The active query window's connection and the engine's catalogue for it; names omitted from the log variant.</summary>
-    private (string Full, string Redacted) DescribeCatalogue(EnvDTE.DTE? dte)
+    private (string Full, string Redacted) DescribeCatalogue()
     {
         ThreadHelper.ThrowIfNotOnUIThread();
         if (!EngineHost.IsCreated)
@@ -196,23 +205,12 @@ public sealed class SsmsHostPackage : AsyncPackage
             return ("engine not started (open a query window)", "engine not started");
         }
 
-        string? path;
-        try
-        {
-            path = dte?.ActiveDocument?.FullName;
-        }
-        catch (ArgumentException)
-        {
-            path = null;
-        }
-
-        if (path is null || !path.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))
+        if (ConnectionTracker.ActiveDocumentUri() is not { } uri)
         {
             return ("activate a query window, then run diagnostics again", "no query window active");
         }
 
         var connection = ConnectionTracker.ReadActiveQueryConnection();
-        var uri = new Uri(path).AbsoluteUri;
         string status;
         using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3)))
         {
@@ -223,6 +221,18 @@ public sealed class SsmsHostPackage : AsyncPackage
         var objects = System.Text.RegularExpressions.Regex.Match(status, @"[\d,]+ objects \(\w+\)").Value;
         var auth = connection?.Authentication ?? "unknown";
         return ($"{status} · window: {connection?.ToString() ?? "not a connected query window"}", $"{state} {objects} · authentication {auth}".TrimEnd());
+    }
+
+    private string DescribeHistory()
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        if (!EngineHost.IsCreated)
+        {
+            return "engine not started";
+        }
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        return JoinableTaskFactory.Run(() => EngineHost.Engine.GetHistoryStatusAsync(timeout.Token));
     }
 
     /// <summary>Format SQL (Ctrl+K, Ctrl+Y): selection or document, through the engine; one undo step.</summary>
@@ -261,6 +271,48 @@ public sealed class SsmsHostPackage : AsyncPackage
             if (!ok)
             {
                 VsShellUtilities.ShowMessageBox(this, message, "SQL Companion - pick columns", OLEMSGICON.OLEMSGICON_INFO, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
+            }
+        });
+    }
+
+    /// <summary>Query history (HIS-002): search what was recorded; open it in a new window, not connected and not run.</summary>
+    private void OnQueryHistory(object sender, EventArgs e)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        _ = JoinableTaskFactory.RunAsync(async () =>
+        {
+            var (ok, message) = await HistoryCommand.RunAsync(this, JoinableTaskFactory);
+            await JoinableTaskFactory.SwitchToMainThreadAsync();
+            SpikeLog.Info(message);
+            if (GetService(typeof(EnvDTE.DTE)) is EnvDTE.DTE dte)
+            {
+                dte.StatusBar.Text = message;
+            }
+
+            if (!ok)
+            {
+                VsShellUtilities.ShowMessageBox(this, message, "SQL Companion - query history", OLEMSGICON.OLEMSGICON_WARNING, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
+            }
+        });
+    }
+
+    /// <summary>Reopen closed window (HIS-004, Ctrl+Shift+Alt+T): the last one closed without saving, then the one before.</summary>
+    private void OnReopenClosed(object sender, EventArgs e)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        _ = JoinableTaskFactory.RunAsync(async () =>
+        {
+            var (ok, message, origin) = await ReopenCommand.RunAsync(this, JoinableTaskFactory);
+            await JoinableTaskFactory.SwitchToMainThreadAsync();
+            SpikeLog.Info(message);
+            if (GetService(typeof(EnvDTE.DTE)) is EnvDTE.DTE dte)
+            {
+                dte.StatusBar.Text = message + origin; // names are shown, never logged
+            }
+
+            if (!ok)
+            {
+                VsShellUtilities.ShowMessageBox(this, message, "SQL Companion - reopen closed window", OLEMSGICON.OLEMSGICON_WARNING, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
             }
         });
     }
@@ -308,7 +360,8 @@ public sealed class SsmsHostPackage : AsyncPackage
         var intelliSenseCommands = dte is null ? "  (DTE unavailable)" : SsmsIntelliSense.DescribeCommands(dte);
 
         var bindings = dte is null ? "  (DTE unavailable)" : KeyBindingReport.Describe(dte, CommandSet);
-        var (catalogue, catalogueRedacted) = DescribeCatalogue(dte);
+        var (catalogue, catalogueRedacted) = DescribeCatalogue();
+        var history = DescribeHistory();
 
         string Summary(bool redact) =>
             $"SQL Companion {BuildInfo.Extension} · {DescribeEngineBuild()}{Environment.NewLine}{Environment.NewLine}" +
@@ -321,6 +374,7 @@ public sealed class SsmsHostPackage : AsyncPackage
             $"Commands and key bindings (step 4):{Environment.NewLine}{bindings}{Environment.NewLine}{Environment.NewLine}" +
             $"Schema catalogue (step 9): {(redact ? catalogueRedacted : catalogue)}{Environment.NewLine}{Environment.NewLine}" +
             $"Snippets: last expansion {SnippetExpander.LastOutcome ?? "none yet (type a shortcut such as ssf, then Tab)"}{Environment.NewLine}{Environment.NewLine}" +
+            $"Query history: {history}{Environment.NewLine}{Environment.NewLine}" +
             $"Active connection (step 6):{Environment.NewLine}{ConnectionProbe.Describe(dte, redact)}{Environment.NewLine}{Environment.NewLine}" +
             $"Full log: {SpikeLog.FilePath}";
 

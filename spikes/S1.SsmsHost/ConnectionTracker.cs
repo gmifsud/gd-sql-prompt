@@ -64,8 +64,19 @@ internal static class ConnectionTracker
     private static void Send(string uri)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
+        if (ActiveQueryEditor() is not { } editor)
+        {
+            return;
+        }
+
+        HistoryRecorder.Attach(uri, editor);
         if (ReadActiveQueryConnection() is not { } connection)
         {
+            if (ReadConnection(editor) is null)
+            {
+                EngineHost.Engine.SetConnection(uri, null); // disconnected: its old server's names no longer apply
+            }
+
             return;
         }
 
@@ -127,13 +138,15 @@ internal static class ConnectionTracker
         return contract.GetProperty("UserId")?.GetValue(renewable) as string;
     }
 
-    private static string? ActiveDocumentUri()
+    internal static string? ActiveDocumentUri()
     {
         ThreadHelper.ThrowIfNotOnUIThread();
         try
         {
             var path = _dte?.ActiveDocument?.FullName;
-            return path is { Length: > 0 } && path.EndsWith(".sql", StringComparison.OrdinalIgnoreCase) ? new Uri(path).AbsoluteUri : null;
+            return path is { Length: > 0 } && path.EndsWith(".sql", StringComparison.OrdinalIgnoreCase)
+                ? HistoryRecorder.UriOfPath(path) ?? new Uri(path).AbsoluteUri // saved under another name, it keeps its first URI
+                : null;
         }
         catch (ArgumentException)
         {
@@ -141,55 +154,89 @@ internal static class ConnectionTracker
         }
     }
 
+    /// <summary>SSMS's public script factory, which creates query windows and knows the active one; null when not found.</summary>
+    internal static object? ScriptFactory() =>
+        ServiceCacheType.Value?.GetProperty("ScriptFactory", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
+
     /// <summary>The active query window's connection; null when the active window is not a connected query window.</summary>
     internal static EngineQueryConnection? ReadActiveQueryConnection()
     {
         ThreadHelper.ThrowIfNotOnUIThread();
         try
         {
-            if (_dte?.ActiveWindow?.Object?.GetType().Name != "SqlScriptEditorControl" || ServiceCacheType.Value is not { } serviceCache)
+            // The window is asked first: for one without a connection, the script factory answers with Object Explorer's.
+            if (ActiveQueryEditor() is not { } editor || Read(editor, "Connection") is null)
             {
                 return null;
             }
 
-            var factory = serviceCache.GetProperty("ScriptFactory", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
-            var active = Read(factory, "CurrentlyActiveWndConnectionInfo");
-            var info = Read(active, "UIConnectionInfo");
-            var server = Read(info, "ServerName") as string;
-            var options = Read(info, "AdvancedOptions") as NameValueCollection;
-            var database = options?["DATABASE"];
-            if (string.IsNullOrEmpty(server) || string.IsNullOrEmpty(database))
-            {
-                return null;
-            }
-
-            var kind = Read(info, "AuthenticationType");
-            var renewable = Read(info, "RenewableToken");
-            _renewableToken = renewable;
-            var authentication = kind switch
-            {
-                0 => "windows",
-                1 => "sql",
-                _ when renewable is not null => "entra", // whatever the Entra method, SSMS holds a renewable token
-                var other => "other:" + other,
-            };
-            var sql = authentication == "sql";
-            var entra = authentication == "entra";
-            return new EngineQueryConnection(
-                server!, database!, authentication, IsOn(options!["ENCRYPT_CONNECTION"]), IsOn(options["TRUST_SERVER_CERTIFICATE"]),
-                sql ? Read(info, "UserName") as string : entra ? EntraUser(renewable!) ?? Read(info, "UserName") as string : null,
-                sql ? ReadPassword(info!) : null);
+            var info = Read(Read(ScriptFactory(), "CurrentlyActiveWndConnectionInfo"), "UIConnectionInfo");
+            _renewableToken = Read(info, "RenewableToken");
+            return Describe(info);
         }
         catch (Exception exception) when (exception is TargetInvocationException or InvalidCastException or ArgumentException or NotSupportedException)
         {
-            if (!_reportedUnavailable)
-            {
-                _reportedUnavailable = true;
-                SpikeLog.Info($"Connection: cannot read the query window's connection ({exception.GetType().Name}); schema completion unavailable.");
-            }
-
+            ReportUnavailable(exception);
             return null;
         }
+    }
+
+    /// <summary>SSMS's control for the active window when it is a query window; it can be asked for its connection at any time.</summary>
+    internal static object? ActiveQueryEditor()
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        return _dte?.ActiveWindow?.Object is { } editor && editor.GetType().Name == "SqlScriptEditorControl" ? editor : null;
+    }
+
+    /// <summary>What a query window is connected to now, active or not; null when it is not connected, or cannot say.</summary>
+    internal static EngineQueryConnection? ReadConnection(object? editor)
+    {
+        try
+        {
+            return Describe(Read(editor, "Connection"));
+        }
+        catch (Exception exception) when (exception is TargetInvocationException or InvalidCastException or ArgumentException or NotSupportedException)
+        {
+            ReportUnavailable(exception);
+            return null;
+        }
+    }
+
+    private static void ReportUnavailable(Exception exception)
+    {
+        if (!_reportedUnavailable)
+        {
+            _reportedUnavailable = true;
+            SpikeLog.Info($"Connection: cannot read a query window's connection ({exception.GetType().Name}).");
+        }
+    }
+
+    /// <summary>SSMS's <c>UIConnectionInfo</c> as the engine needs it; null without a server and database.</summary>
+    private static EngineQueryConnection? Describe(object? info)
+    {
+        var server = Read(info, "ServerName") as string;
+        var options = Read(info, "AdvancedOptions") as NameValueCollection;
+        var database = options?["DATABASE"];
+        if (string.IsNullOrEmpty(server) || string.IsNullOrEmpty(database))
+        {
+            return null;
+        }
+
+        var kind = Read(info, "AuthenticationType");
+        var renewable = Read(info, "RenewableToken");
+        var authentication = kind switch
+        {
+            0 => "windows",
+            1 => "sql",
+            _ when renewable is not null => "entra", // whatever the Entra method, SSMS holds a renewable token
+            var other => "other:" + other,
+        };
+        var sql = authentication == "sql";
+        var entra = authentication == "entra";
+        return new EngineQueryConnection(
+            server!, database!, authentication, IsOn(options!["ENCRYPT_CONNECTION"]), IsOn(options["TRUST_SERVER_CERTIFICATE"]),
+            sql ? Read(info, "UserName") as string : entra ? EntraUser(renewable!) ?? Read(info, "UserName") as string : null,
+            sql ? ReadPassword(info!) : null);
     }
 
     /// <summary>

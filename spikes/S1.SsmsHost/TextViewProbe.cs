@@ -54,7 +54,7 @@ internal sealed class TextViewProbe : IWpfTextViewCreationListener
 
             textView.Caret.PositionChanged += OnCaret;
             buffer.Changed += OnChanged;
-            var tracked = contentType.IsOfType("SQL") && TrackDocument(buffer, document?.FilePath);
+            var tracked = contentType.IsOfType("SQL") && TrackDocument(textView, document);
             textView.Closed += (_, _) =>
             {
                 textView.Caret.PositionChanged -= OnCaret;
@@ -77,15 +77,24 @@ internal sealed class TextViewProbe : IWpfTextViewCreationListener
     /// S1 step 2: registers a query buffer with the out-of-process engine (once per buffer; split views share it).
     /// Edits are forwarded as debounced full-text updates; the snapshot travels as the tag so squiggles map back.
     /// </summary>
-    private static bool TrackDocument(ITextBuffer buffer, string? filePath)
+    private static bool TrackDocument(ITextView view, ITextDocument? document)
     {
+        var buffer = view.TextBuffer;
+        var filePath = document?.FilePath;
         var state = buffer.Properties.GetOrCreateSingletonProperty(() => new TrackedDocument());
         if (state.Views++ > 0)
         {
+            HistoryRecorder.ViewOpened(buffer, view); // the other half of a split window
             return true;
         }
 
-        var uri = filePath is { Length: > 0 } ? new Uri(filePath).AbsoluteUri : $"ssms:buffer/{Guid.NewGuid():N}";
+        // SSMS gives a new window the name of one that was saved elsewhere since, whose URI is still in use.
+        var uri = filePath is { Length: > 0 } ? new Uri(filePath).AbsoluteUri : null;
+        if (uri is null || HistoryRecorder.IsTracked(uri))
+        {
+            uri = $"ssms:buffer/{Guid.NewGuid():N}";
+        }
+
         buffer.Properties[EngineHost.DocumentUriKey] = uri;
         state.OnChanged = (_, _) => EngineHost.Engine.Change(uri);
         buffer.Changed += state.OnChanged;
@@ -94,6 +103,7 @@ internal sealed class TextViewProbe : IWpfTextViewCreationListener
             var snapshot = buffer.CurrentSnapshot;
             return new Engine.DocumentText(snapshot.GetText(), snapshot);
         });
+        HistoryRecorder.Opened(uri, view, document);
         SpikeLog.Info($"Engine tracking {uri}.");
         return true;
     }
@@ -108,6 +118,7 @@ internal sealed class TextViewProbe : IWpfTextViewCreationListener
         if (EngineHost.UriOf(buffer) is { } uri)
         {
             buffer.Changed -= state.OnChanged;
+            HistoryRecorder.Closed(uri);
             EngineHost.Engine.Close(uri);
             buffer.Properties.RemoveProperty(EngineHost.DocumentUriKey);
             SpikeLog.Info($"Engine closed {uri}.");

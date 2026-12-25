@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Threading.Channels;
 using Nerdbank.Streams;
+using SqlCompanion.Engine;
+using SqlCompanion.History;
 using StreamJsonRpc;
 
 namespace SqlCompanion.Server.Lsp.Tests;
@@ -18,11 +20,14 @@ public sealed class LanguageServerTests : IAsyncDisposable
     private readonly JsonRpc _serverRpc;
     private readonly LanguageServer _server;
     private readonly DiagnosticsSink _sink = new();
+    private readonly string _profile = Directory.CreateTempSubdirectory("sqlc-lsp-").FullName;
+    private readonly HistoryStore _history;
 
     public LanguageServerTests()
     {
         var (clientStream, serverStream) = FullDuplexStream.CreatePair();
-        (_serverRpc, _server) = LanguageServerHost.Start(serverStream, serverStream);
+        _history = new HistoryStore(Path.Combine(_profile, "history.db"), () => HistorySettings.Default, new NoProtection());
+        (_serverRpc, _server) = LanguageServerHost.Start(serverStream, serverStream, history: _history);
 
         _client = new JsonRpc(new HeaderDelimitedMessageHandler(clientStream, clientStream, LanguageServerHost.CreateFormatter()));
         _client.AddLocalRpcTarget(_sink);
@@ -74,6 +79,84 @@ public sealed class LanguageServerTests : IAsyncDisposable
 
         var diagnostic = Assert.Single((await _sink.NextAsync(Ct)).Diagnostics);
         Assert.Equal(("SQLC0301", 2), (diagnostic.Code, diagnostic.Severity));
+    }
+
+    [Fact]
+    public async Task HistoryRecord_KeepsTheEvent_AndStatusCountsIt()
+    {
+        await InitializeAsync();
+        Task<string> Record(object parameters) => _client.InvokeWithParameterObjectAsync<string>("sqlwc/historyRecord", parameters, Ct);
+
+        Assert.Equal("kept", await Record(new { kind = "executed", windowId = "w", windowName = "q.sql", text = "SELECT 1; SELECT 2;", selectionStart = 10, selectionLength = 9, server = "srv", database = "db", login = "me" }));
+        Assert.Equal("kept", await Record(new { kind = "closed", windowId = "w", windowName = "q.sql", text = "SELECT 3;", isUnsaved = true, selectionStart = 500, selectionLength = 9 }));
+        Assert.Equal("refused", await Record(new { kind = "imagined", windowId = "w", windowName = "q.sql", text = "SELECT 4;" }));
+        Assert.Equal("refused", await Record(new { kind = "closed" }));
+
+        var entries = _history.Search(new HistoryQuery());
+        Assert.Equal([(HistoryEventKind.Closed, null), (HistoryEventKind.Executed, new HistoryConnection("srv", "db", "me"))], entries.Select(e => (e.Kind, e.Connection)));
+        Assert.Null(_history.Get(entries[0].Id)!.Selection); // outside the text: ignored
+        Assert.Equal(10, _history.Get(entries[1].Id)!.Selection!.Value.Start);
+        Assert.Single(_history.Search(new HistoryQuery { ClosedUnsavedOnly = true }));
+
+        var status = await _client.InvokeWithCancellationAsync<LspHistoryStatus>("sqlwc/historyStatus", null, Ct);
+        Assert.Equal((null, 2), (status.OffReason, status.Entries));
+    }
+
+    [Fact]
+    public async Task HistorySearch_FindsWhatMatches_AndGetReturnsTheWholeText()
+    {
+        await InitializeAsync();
+        var live = new HistoryConnection("live", "Shop", "me");
+        var longLine = "SELECT '" + new string('x', 5000) + "';";
+        _history.Record(new HistoryCapture(HistoryEventKind.Executed, "w1", "a.sql", "\n" + longLine + "\nSELECT 2;", live) { Selection = new TextSpan(1, 6) });
+        _history.Record(new HistoryCapture(HistoryEventKind.Closed, "w2", "b.sql", "SELECT 3;", new HistoryConnection("dev", "Shop")) { IsUnsaved = true });
+        Task<List<LspHistoryEntry>> Search(object parameters) => _client.InvokeWithParameterObjectAsync<List<LspHistoryEntry>>("sqlwc/historySearch", parameters, Ct);
+
+        Assert.Equal(["b.sql", "a.sql"], (await Search(new { })).Select(e => e.WindowName));
+        Assert.Equal("b.sql", Assert.Single(await Search(new { limit = 1 })).WindowName);
+        Assert.Equal("b.sql", Assert.Single(await Search(new { closedUnsavedOnly = true })).WindowName);
+        Assert.Empty(await Search(new { server = "live", text = "select 3" }));
+        Assert.Empty(await Search(new { from = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeMilliseconds() }));
+
+        var entry = Assert.Single(await Search(new { text = "select 2", server = "LIVE", database = "shop" }));
+        Assert.Equal(("executed", "live", "Shop", "me", 1, false), (entry.Kind, entry.Server, entry.Database, entry.Login, entry.Times, entry.IsMasked));
+        Assert.InRange(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - entry.At, 0, 60_000);
+        Assert.Equal(200, entry.FirstLine.Length); // a list line, not megabytes of generated SQL
+
+        var content = await _client.InvokeWithParameterObjectAsync<LspHistoryContent?>("sqlwc/historyGet", new { id = entry.Id }, Ct);
+        Assert.Equal(("\n" + longLine + "\nSELECT 2;", 1, 6), (content!.Text, content.SelectionStart, content.SelectionLength));
+        Assert.Null(await _client.InvokeWithParameterObjectAsync<LspHistoryContent?>("sqlwc/historyGet", new { id = 999 }, Ct));
+        Assert.DoesNotContain("SELECT", content.ToString() + entry, StringComparison.Ordinal); // never printed
+
+        var places = await _client.InvokeWithCancellationAsync<List<LspHistoryPlace>>("sqlwc/historyPlaces", null, Ct);
+        Assert.Equal([new("dev", "Shop"), new("live", "Shop")], places);
+    }
+
+    [Fact]
+    public async Task HistoryDelete_NeedsAnExplicitScope()
+    {
+        await InitializeAsync();
+        var one = new HistoryConnection("one", "db");
+        void Record(string sql, HistoryConnection connection) => _history.Record(new HistoryCapture(HistoryEventKind.Executed, "w", "q.sql", sql, connection));
+        int Count() => _history.Search(new HistoryQuery()).Length;
+        Task<bool> Delete(object parameters) => _client.InvokeWithParameterObjectAsync<bool>("sqlwc/historyDelete", parameters, Ct);
+        Record("SELECT 1;", one);
+        Record("SELECT 2;", one);
+        Record("SELECT 3;", new HistoryConnection("two", "db"));
+        Record("SELECT 4;", new HistoryConnection("two", "db"));
+
+        Assert.False(await Delete(new { }));
+        Assert.False(await Delete(new { scope = "entry" }));
+        Assert.False(await Delete(new { scope = "server" }));
+        Assert.False(await Delete(new { id = 1 }));
+        Assert.Equal(4, Count());
+
+        Assert.True(await Delete(new { scope = "entry", id = _history.Search(new HistoryQuery { Text = "SELECT 3" })[0].Id }));
+        Assert.Equal(3, Count());
+        Assert.True(await Delete(new { scope = "server", server = "one" }));
+        Assert.Equal(1, Count());
+        Assert.True(await Delete(new { scope = "all" }));
+        Assert.Equal(0, Count());
     }
 
     [Fact]
@@ -201,6 +284,8 @@ public sealed class LanguageServerTests : IAsyncDisposable
     {
         _client.Dispose();
         _serverRpc.Dispose();
+        _server.Dispose(); // and the history with it
+        Directory.Delete(_profile, recursive: true);
         return ValueTask.CompletedTask;
     }
 
@@ -212,6 +297,14 @@ public sealed class LanguageServerTests : IAsyncDisposable
         {
             textDocument = new { uri = Uri, languageId = "sql", version, text },
         });
+
+    /// <summary>Stands in for DPAPI, which only Windows has.</summary>
+    private sealed class NoProtection : IKeyProtector
+    {
+        public byte[] Protect(byte[] key) => key;
+
+        public byte[] Unprotect(byte[] wrapped) => wrapped;
+    }
 
     private sealed class DiagnosticsSink
     {

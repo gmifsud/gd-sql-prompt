@@ -73,6 +73,70 @@ public sealed record SetConnectionParams(
         $"{Server}/{Database} ({Authentication}{(Password is null ? string.Empty : ", password supplied")}{(AccessToken is null ? string.Empty : ", token supplied")})";
 }
 
+/// <summary>
+/// <c>sqlwc/historyRecord</c> (HIS-001): a window's text at a moment worth keeping. It carries its own text and
+/// connection, since the window may be gone, or connected elsewhere, when it arrives. The result is <c>kept</c>,
+/// <c>refused</c> (excluded, off, incomplete) or <c>failed</c>, which may work later.
+/// </summary>
+/// <param name="Kind"><c>executed</c>, <c>closed</c> or <c>edited</c>.</param>
+/// <param name="WindowId">Identifies the window while it is open.</param>
+/// <param name="WindowName">Its title or file name.</param>
+/// <param name="Text">Its whole text.</param>
+/// <param name="SelectionStart">The part that ran; null for all of it.</param>
+/// <param name="SelectionLength">Length of that part.</param>
+/// <param name="IsUnsaved">It has changes that are not in a file.</param>
+/// <param name="Server">Its server; null when unknown.</param>
+/// <param name="Database">Its database; null when unknown.</param>
+/// <param name="Login">Its login, if one is named.</param>
+public sealed record HistoryRecordParams(
+    string Kind, string WindowId, string WindowName, string Text, int? SelectionStart = null, int? SelectionLength = null,
+    bool IsUnsaved = false, string? Server = null, string? Database = null, string? Login = null)
+{
+    /// <summary>Never prints the query (a record prints every member by default).</summary>
+    public override string ToString() => $"history {Kind}, {Text?.Length} characters";
+}
+
+/// <summary><c>sqlwc/historyStatus</c> result: why nothing is recorded (null when it is), a notice, and how much is kept.</summary>
+public sealed record LspHistoryStatus(string? OffReason, string? Notice, int Entries, long Bytes);
+
+/// <summary><c>sqlwc/historySearch</c> (HIS-002): all terms must match; null means any.</summary>
+/// <param name="Text">Anywhere in the query, ignoring case.</param>
+/// <param name="Server">The whole name, ignoring case.</param>
+/// <param name="Database">The whole name, ignoring case.</param>
+/// <param name="From">Unix time in milliseconds.</param>
+/// <param name="ClosedUnsavedOnly">Only windows closed with unsaved changes.</param>
+/// <param name="Limit">The newest this many.</param>
+public sealed record HistorySearchParams(
+    string? Text = null, string? Server = null, string? Database = null, long? From = null, bool ClosedUnsavedOnly = false, int? Limit = null)
+{
+    public override string ToString() => "history search";
+}
+
+/// <summary>One text found, with its latest matching event. <c>At</c> is Unix time in milliseconds.</summary>
+public sealed record LspHistoryEntry(
+    long Id, string Kind, long At, string WindowName, string? Server, string? Database, string? Login, string FirstLine, bool IsMasked, int Times)
+{
+    /// <summary>Never prints the query or names (a record prints every member by default).</summary>
+    public override string ToString() => $"history entry {Id}";
+}
+
+public sealed record HistoryGetParams(long Id);
+
+/// <summary><c>sqlwc/historyGet</c> result: the whole text, and the part that ran if it was not all of it.</summary>
+public sealed record LspHistoryContent(string Text, int? SelectionStart, int? SelectionLength, bool IsMasked)
+{
+    public override string ToString() => $"history text, {Text?.Length} characters";
+}
+
+/// <summary>A server and database with entries.</summary>
+public sealed record LspHistoryPlace(string Server, string Database);
+
+/// <summary><c>sqlwc/historyDelete</c> (HIS-007). The result says whether it is gone.</summary>
+/// <param name="Scope"><c>entry</c> (needs an id), <c>server</c> (needs a server) or <c>all</c>. Anything else deletes nothing.</param>
+/// <param name="Id">The entry; its repeats go too.</param>
+/// <param name="Server">The server's name, ignoring case.</param>
+public sealed record HistoryDeleteParams(string? Scope = null, long? Id = null, string? Server = null);
+
 public sealed record CatalogueStatusParams(TextDocumentIdentifier TextDocument);
 
 /// <summary><c>sqlwc/catalogueStatus</c> result. <c>State</c>: no-connection, unsupported, loading, failed, refreshing or ready.</summary>

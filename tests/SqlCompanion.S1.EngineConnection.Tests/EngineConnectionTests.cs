@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
+using SqlCompanion.History;
 using SqlCompanion.Server.Lsp;
 using SqlCompanion.Spikes.S1.Engine;
 
@@ -34,6 +35,8 @@ public sealed class EngineConnectionTests : IDisposable
         info.Environment["SQLCOMPANION_CATALOGUE_STORE"] = "off"; // tests never write to the user's profile
         info.Environment["SQLCOMPANION_USAGE_HISTORY"] = Path.Combine(_profile, "usage.json");
         info.Environment["SQLCOMPANION_RANKING"] = Path.Combine(_profile, "ranking.json");
+        info.Environment["SQLCOMPANION_HISTORY"] = HistoryPath;
+        info.Environment["SQLCOMPANION_HISTORY_SETTINGS"] = Path.Combine(_profile, "history.json");
         return info;
     }
 
@@ -44,6 +47,8 @@ public sealed class EngineConnectionTests : IDisposable
         engine.Ready += _ => _ready.Release();
         return engine;
     }
+
+    private string HistoryPath => Path.Combine(_profile, "history.db");
 
     private DocumentText Capture() => new(_text, Interlocked.Increment(ref _snapshot));
 
@@ -400,6 +405,192 @@ public sealed class EngineConnectionTests : IDisposable
 
         Assert.Equal(2, _log.Count(l => l.StartsWith("Connection for", StringComparison.Ordinal)));
     }
+
+    [Fact]
+    public async Task History_ReachesTheStore_InOrder_EvenAcrossACrash()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "History needs DPAPI.");
+        _engine.EnsureStarted();
+        Assert.True(_ready.Wait(Timeout, TestContext.Current.CancellationToken));
+        Assert.StartsWith("on, 0 entries", await _engine.GetHistoryStatusAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
+
+        _engine.RecordHistory(Event("SELECT 1"));
+        Process.GetProcessById(_engine.ProcessId!.Value).Kill();
+        for (var i = 2; i <= 10; i++)
+        {
+            _engine.RecordHistory(Event($"SELECT {i}"));
+        }
+
+        Assert.True(_ready.Wait(Timeout, TestContext.Current.CancellationToken), "engine did not restart: " + string.Join(" | ", _log));
+        _engine.Dispose(); // waits for what is queued
+
+        using var store = OpenHistory();
+        Assert.Equal(Enumerable.Range(1, 10).Reverse().Select(i => $"SELECT {i}"), store.Search(new HistoryQuery()).Select(e => e.FirstLine));
+        Assert.DoesNotContain(_log, line => line.Contains("SELECT", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task History_CanBeSearchedReadAndDeleted_WithNoQueryWindowOpen()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "History needs DPAPI.");
+        var ct = TestContext.Current.CancellationToken;
+        _engine.RecordHistory(Event("SELECT 1"));
+        _engine.RecordHistory(Event("SELECT 2", EngineHistoryEvent.Closed));
+
+        // Nothing started the engine: asking does, and what was queued before is stored first.
+        var found = await _engine.SearchHistoryAsync(new EngineHistoryQuery(), ct);
+        Assert.Null(found.Problem);
+        Assert.Equal(["SELECT 2", "SELECT 1"], found.Entries.Select(e => e.FirstLine));
+        Assert.Equal(("closed", "q.sql", "srv", "db"), (found.Entries[0].Kind, found.Entries[0].WindowName, found.Entries[0].Server, found.Entries[0].Database));
+        Assert.InRange(DateTimeOffset.Now - found.Entries[0].At, TimeSpan.Zero, TimeSpan.FromMinutes(1));
+
+        var one = Assert.Single((await _engine.SearchHistoryAsync(new EngineHistoryQuery { Text = "select 1", Server = "srv", From = DateTimeOffset.Now.AddDays(-1) }, ct)).Entries);
+        Assert.Equal("SELECT 1", (await _engine.GetHistoryTextAsync(one.Id, ct)).Text);
+        Assert.Equal([("srv", "db")], await _engine.GetHistoryPlacesAsync(ct));
+
+        Assert.Null(await _engine.DeleteHistoryAsync(EngineHistoryScope.Entry, one.Id, null, ct));
+        Assert.Contains("no longer", (await _engine.GetHistoryTextAsync(one.Id, ct)).Problem, StringComparison.Ordinal);
+        Assert.Null(await _engine.DeleteHistoryAsync(EngineHistoryScope.All, null, null, ct));
+        Assert.Empty((await _engine.SearchHistoryAsync(new EngineHistoryQuery(), ct)).Entries);
+        Assert.DoesNotContain(_log, line => line.Contains("SELECT", StringComparison.Ordinal) || line.Contains("srv", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task History_ThatCannotBeStoredJustNow_IsKeptAndTriedAgain_AndNothingIsDeletedMeanwhile()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "History needs DPAPI.");
+        var ct = TestContext.Current.CancellationToken;
+        _engine.RecordHistory(Event("SELECT 'before'"));
+        Assert.Single((await _engine.SearchHistoryAsync(new EngineHistoryQuery(), ct)).Entries);
+
+        Sql("ALTER TABLE event RENAME TO away;"); // stands in for any passing storage error
+        _engine.RecordHistory(Event("SELECT 'during'"));
+        using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1)))
+        {
+            // Deleting now would let the waiting one come back afterwards.
+            Assert.NotNull(await _engine.DeleteHistoryAsync(EngineHistoryScope.All, null, null, timeout.Token));
+        }
+
+        Sql("ALTER TABLE away RENAME TO event;");
+        Assert.Null(await _engine.DeleteHistoryAsync(EngineHistoryScope.Server, null, "elsewhere", ct)); // waits for it
+        Assert.Equal(["SELECT 'during'", "SELECT 'before'"], (await _engine.SearchHistoryAsync(new EngineHistoryQuery(), ct)).Entries.Select(e => e.FirstLine));
+
+        Sql("ALTER TABLE event RENAME TO away;");
+        _engine.RecordHistory(Event("SELECT 'late'"));
+        await Task.Delay(300, ct);
+        Sql("ALTER TABLE away RENAME TO event;");
+        Assert.Null(await _engine.DeleteHistoryAsync(EngineHistoryScope.All, null, null, ct));
+        await Task.Delay(1500, ct); // longer than it waits before trying again
+        Assert.Empty((await _engine.SearchHistoryAsync(new EngineHistoryQuery(), ct)).Entries);
+
+        void Sql(string sql)
+        {
+            using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={HistoryPath};Pooling=False");
+            connection.Open();
+            using var command = connection.CreateCommand();
+#pragma warning disable CA2100 // constants of this test
+            command.CommandText = sql;
+#pragma warning restore CA2100
+            command.ExecuteNonQuery();
+        }
+    }
+
+    [Fact]
+    public async Task History_WithAnEngineThatNeverAnswers_GivesUpInTime()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Uses findstr, which reads and says nothing.");
+        using var silent = Create(() => new ProcessStartInfo("findstr", "nothing-like-this"));
+        silent.EnsureStarted();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+        var watch = Stopwatch.StartNew();
+
+        var search = silent.SearchHistoryAsync(new EngineHistoryQuery(), timeout.Token);
+        var status = silent.GetHistoryStatusAsync(timeout.Token);
+        await Task.WhenAny(Task.WhenAll(search, status), Task.Delay(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+
+        Assert.True(search.IsCompleted && status.IsCompleted, "still waiting");
+        Assert.NotNull((await search).Problem);
+        Assert.StartsWith("unavailable", await status, StringComparison.Ordinal);
+        Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(3));
+    }
+
+    [Fact]
+    public async Task LastClosed_WalksBackThroughUnsavedWindows_AndAWindowClosedAgainComesFirst()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "History needs DPAPI.");
+        var ct = TestContext.Current.CancellationToken;
+        _engine.RecordHistory(Event("SELECT 'first'", EngineHistoryEvent.Closed, isUnsaved: true));
+        _engine.RecordHistory(Event("SELECT 'second'", EngineHistoryEvent.Closed, isUnsaved: true));
+        _engine.RecordHistory(Event("SELECT 'saved'", EngineHistoryEvent.Closed));
+        _engine.RecordHistory(Event("SELECT 'only run'"));
+
+        var reopened = new HashSet<long>();
+        async Task<string?> Next()
+        {
+            var (entry, text, problem) = await _engine.GetLastClosedAsync(reopened, ct);
+            Assert.Null(problem);
+            Assert.Equal(entry is null, text is null);
+            return entry is null || !reopened.Add(entry.Id) ? null : text;
+        }
+
+        Assert.Equal("SELECT 'second'", await Next());
+        Assert.Equal("SELECT 'first'", await Next());
+        Assert.Null(await Next()); // no more: neither the saved one nor the run
+
+        _engine.RecordHistory(Event("SELECT 'first'", EngineHistoryEvent.Closed, isUnsaved: true));
+        Assert.Equal("SELECT 'first'", await Next());
+        Assert.Null(await Next());
+    }
+
+    [Fact]
+    public async Task History_WithoutAnEngine_SaysSo_RatherThanLookingEmptyOrDeleted()
+    {
+        using var broken = Create(() => new ProcessStartInfo(Path.Combine(Path.GetTempPath(), "does-not-exist", "sqlwc-lsp")));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+
+        Assert.NotNull((await broken.SearchHistoryAsync(new EngineHistoryQuery(), timeout.Token)).Problem);
+        Assert.NotNull((await broken.GetHistoryTextAsync(1, timeout.Token)).Problem);
+        Assert.NotNull(await broken.DeleteHistoryAsync(EngineHistoryScope.All, null, null, timeout.Token));
+        Assert.NotNull((await broken.GetLastClosedAsync([], timeout.Token)).Problem);
+    }
+
+    [Fact]
+    public void Dispose_StoresWhatWasJustCaptured()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "History needs DPAPI.");
+        _engine.EnsureStarted();
+        for (var i = 0; i < 30; i++)
+        {
+            _engine.RecordHistory(Event($"SELECT {i}", EngineHistoryEvent.Closed)); // SSMS closing with thirty windows open
+        }
+
+        _engine.Dispose();
+
+        using var store = OpenHistory();
+        Assert.Equal(30, store.Search(new HistoryQuery()).Length);
+    }
+
+    [Fact]
+    public void History_WithoutAnEngine_NeitherBlocksNorHoldsUpClosing()
+    {
+        using var broken = Create(() => new ProcessStartInfo(Path.Combine(Path.GetTempPath(), "does-not-exist", "sqlwc-lsp")));
+        broken.EnsureStarted();
+        var watch = Stopwatch.StartNew();
+        for (var i = 0; i < 200; i++)
+        {
+            broken.RecordHistory(Event($"SELECT {i}"));
+        }
+
+        Assert.InRange(watch.ElapsedMilliseconds, 0, 250);
+        broken.Dispose();
+        Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(5));
+        Assert.Contains(_log, line => line.Contains("dropped", StringComparison.Ordinal));
+    }
+
+    private static EngineHistoryEvent Event(string text, string kind = EngineHistoryEvent.Executed, bool isUnsaved = false) =>
+        new(kind, "w1", "q.sql", () => text, new EngineQueryConnection("srv", "db", "windows", true, true), isUnsaved: isUnsaved);
+
+    private HistoryStore OpenHistory() => new(HistoryPath, () => HistorySettings.Default, KeyProtector.ForCurrentUser());
 
     private async Task WaitForStatusAsync(string expectedPrefix)
     {

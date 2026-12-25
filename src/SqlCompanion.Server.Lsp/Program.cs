@@ -1,6 +1,7 @@
 using SqlCompanion.Engine.Analysis;
 using SqlCompanion.Engine.Binding;
 using SqlCompanion.Engine.Snippets;
+using SqlCompanion.History;
 using SqlCompanion.Metadata.Sqlite;
 using SqlCompanion.Server.Lsp;
 
@@ -53,7 +54,22 @@ var analysis = new AnalysisSettingsFile(
     string.IsNullOrWhiteSpace(analysisFile) ? AnalysisSettingsFile.DefaultPath : analysisFile,
     message => Console.Error.WriteLine(message));
 
-var (rpc, server) = LanguageServerHost.Start(stdout, stdin, catalogueStore: store, snippets: snippets, relationships: relationships, aliases: aliases, usage: usage, analysis: analysis);
+// Query history (HIS-001, docs/history.md): %LOCALAPPDATA%\SqlCompanion\history.db (or the file the variable names, or
+// "off"), as %APPDATA%\SqlCompanion\history.json (or SQLCOMPANION_HISTORY_SETTINGS) allows.
+var historySetting = Environment.GetEnvironmentVariable("SQLCOMPANION_HISTORY");
+var historySettingsPath = Environment.GetEnvironmentVariable("SQLCOMPANION_HISTORY_SETTINGS");
+var historySettings = new HistorySettingsFile(
+    string.IsNullOrWhiteSpace(historySettingsPath) ? HistorySettingsFile.DefaultPath : historySettingsPath,
+    message => Console.Error.WriteLine(message));
+var history = string.Equals(historySetting, "off", StringComparison.OrdinalIgnoreCase)
+    ? null
+    : new HistoryStore(
+        string.IsNullOrWhiteSpace(historySetting) ? HistoryStore.DefaultPath : historySetting,
+        () => historySettings.Current,
+        KeyProtector.ForCurrentUser(),
+        message => Console.Error.WriteLine(message));
+
+var (rpc, server) = LanguageServerHost.Start(stdout, stdin, catalogueStore: store, snippets: snippets, relationships: relationships, aliases: aliases, usage: usage, analysis: analysis, history: history);
 using var serverLifetime = server;
 
 var finished = await Task.WhenAny(server.ExitCode, rpc.Completion).ConfigureAwait(false);
