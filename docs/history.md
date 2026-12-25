@@ -1,7 +1,7 @@
 # Query history and closed-tab recovery (HIS-001, 002, 004, 007)
 
-- Status: **Approved** (2026-12-19), all six decisions as proposed. Slices 1 to 3 of 4 are built: the store,
-  recording in SSMS, and the history window. *Reopen closed window* comes next.
+- Status: **Approved** (2026-12-19), all six decisions as proposed. All four slices are built: the
+  store, recording in SSMS, the history window, and *Reopen closed window*.
 - Covers: automatic snapshots, search, closed-tab recovery, retention and exclusions
 - Leaves out: version comparison (HIS-003), session restoration (HIS-006); crash recovery (HIS-005) stays with SSMS, see
   [What SSMS already does](#what-ssms-already-does)
@@ -100,7 +100,7 @@ Copies in backups or SSD wear-levelling are beyond its reach, though they stay e
 | Command (Tools menu) | Does |
 |---|---|
 | **SQL Companion: Query history** | A dialog, keyboard-first like the column picker: search text, filter by server, database, date and *closed windows*; preview; open or copy |
-| **SQL Companion: Reopen closed window** | Opens the last closed window that was not saved. Repeat for the one before |
+| **SQL Companion: Reopen closed window** | **Ctrl+Shift+Alt+T**. Opens the last window closed without saving, also one closed with SSMS itself. Repeat for the one before |
 | In the dialog | *Delete this entry*, *Delete history for this server*, *Delete all history*, each after confirmation |
 
 **Opening never runs anything.** The text opens in a new window that is **not
@@ -219,6 +219,20 @@ opening the previous selection, an entry forgetting its server once reopened, co
 server*, and an unreadable selection in the dark theme. Not tried in SSMS: the light theme after that last fix, the
 database and date filters, and *Closed without saving*.
 
+Slice 4, in SSMS 22.11 with a temporary history (2026-12-25), running the command by name:
+
+| Checked | Result |
+|---|---|
+| Two windows closed without saving, then the command twice in a row | both back, the last closed first; not connected |
+| Again, with none left | says so |
+| A reopened window closed again | can be reopened again |
+| SSMS closed with both open and unsaved, then started again | both back |
+| `DECLARE @pwd … = '…'` | back with `'***'`, and the status bar says so |
+
+Ctrl+Shift+Alt+T is bound to nothing else among SSMS's 723 key bindings; pressing the keys themselves was not tried.
+SSMS's own *Restore closed tab* (Ctrl+K, Ctrl+Z) is left as it is. What was reopened is remembered until SSMS closes, so
+after a restart the command starts from the last closed window again.
+
 ## Acceptance
 
 1. Run a query, close the window without saving, and *Reopen closed window* brings back the exact text without running it.
@@ -239,4 +253,4 @@ Each slice is its own pull request, and is useful or verifiable alone:
 1. **Store** (built): encryption, masking, exclusions, retention and settings, with tests. Nothing recorded yet.
 2. **Recording in SSMS** (built, VSIX 0.26.0). The trial passed: F5, Ctrl+E, the toolbar and the menu are each seen, once.
 3. **History dialog** (built, VSIX 0.27.0): search, preview, open, copy, delete. The trial passed: windows open disconnected.
-4. **Reopen closed window**, with a shortcut that clashes with no SSMS default.
+4. **Reopen closed window** (built, VSIX 0.28.0), with a shortcut that clashes with no SSMS default.

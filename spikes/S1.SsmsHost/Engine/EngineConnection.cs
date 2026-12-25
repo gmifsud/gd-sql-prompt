@@ -1105,6 +1105,24 @@ public sealed class EngineConnection : IDisposable
         return (text, problem ?? (text is null ? "this entry is no longer in the history" : null));
     }
 
+    /// <summary>
+    /// HIS-004: the window closed last with unsaved changes, leaving out what was reopened already. All null when there is
+    /// none. Closing a reopened window makes a new entry, so it can be reopened again.
+    /// </summary>
+    public async Task<(EngineHistoryEntry? Entry, string? Text, string? Problem)> GetLastClosedAsync(ICollection<long> reopened, CancellationToken cancellationToken)
+    {
+        // Newest first, so at most the reopened ones come before it.
+        var query = new EngineHistoryQuery { ClosedUnsavedOnly = true, Limit = reopened.Count + 1 };
+        var (entries, problem) = await SearchHistoryAsync(query, cancellationToken).ConfigureAwait(false);
+        if (entries.FirstOrDefault(e => !reopened.Contains(e.Id)) is not { } entry)
+        {
+            return (null, null, problem);
+        }
+
+        (var text, problem) = await GetHistoryTextAsync(entry.Id, cancellationToken).ConfigureAwait(false);
+        return (entry, text, problem);
+    }
+
     /// <summary>The servers and databases with entries; none when the engine cannot say.</summary>
     public async Task<IReadOnlyList<(string Server, string Database)>> GetHistoryPlacesAsync(CancellationToken cancellationToken)
     {

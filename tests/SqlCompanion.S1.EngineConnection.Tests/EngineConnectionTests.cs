@@ -456,6 +456,34 @@ public sealed class EngineConnectionTests : IDisposable
     }
 
     [Fact]
+    public async Task LastClosed_WalksBackThroughUnsavedWindows_AndAWindowClosedAgainComesFirst()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "History needs DPAPI.");
+        var ct = TestContext.Current.CancellationToken;
+        _engine.RecordHistory(Event("SELECT 'first'", EngineHistoryEvent.Closed, isUnsaved: true));
+        _engine.RecordHistory(Event("SELECT 'second'", EngineHistoryEvent.Closed, isUnsaved: true));
+        _engine.RecordHistory(Event("SELECT 'saved'", EngineHistoryEvent.Closed));
+        _engine.RecordHistory(Event("SELECT 'only run'"));
+
+        var reopened = new HashSet<long>();
+        async Task<string?> Next()
+        {
+            var (entry, text, problem) = await _engine.GetLastClosedAsync(reopened, ct);
+            Assert.Null(problem);
+            Assert.Equal(entry is null, text is null);
+            return entry is null || !reopened.Add(entry.Id) ? null : text;
+        }
+
+        Assert.Equal("SELECT 'second'", await Next());
+        Assert.Equal("SELECT 'first'", await Next());
+        Assert.Null(await Next()); // no more: neither the saved one nor the run
+
+        _engine.RecordHistory(Event("SELECT 'first'", EngineHistoryEvent.Closed, isUnsaved: true));
+        Assert.Equal("SELECT 'first'", await Next());
+        Assert.Null(await Next());
+    }
+
+    [Fact]
     public async Task History_WithoutAnEngine_SaysSo_RatherThanLookingEmptyOrDeleted()
     {
         using var broken = Create(() => new ProcessStartInfo(Path.Combine(Path.GetTempPath(), "does-not-exist", "sqlwc-lsp")));
@@ -464,6 +492,7 @@ public sealed class EngineConnectionTests : IDisposable
         Assert.NotNull((await broken.SearchHistoryAsync(new EngineHistoryQuery(), timeout.Token)).Problem);
         Assert.NotNull((await broken.GetHistoryTextAsync(1, timeout.Token)).Problem);
         Assert.NotNull(await broken.DeleteHistoryAsync(EngineHistoryScope.All, null, null, timeout.Token));
+        Assert.NotNull((await broken.GetLastClosedAsync([], timeout.Token)).Problem);
     }
 
     [Fact]
@@ -499,8 +528,8 @@ public sealed class EngineConnectionTests : IDisposable
         Assert.Contains(_log, line => line.Contains("dropped", StringComparison.Ordinal));
     }
 
-    private static EngineHistoryEvent Event(string text, string kind = EngineHistoryEvent.Executed) =>
-        new(kind, "w1", "q.sql", () => text, new EngineQueryConnection("srv", "db", "windows", true, true));
+    private static EngineHistoryEvent Event(string text, string kind = EngineHistoryEvent.Executed, bool isUnsaved = false) =>
+        new(kind, "w1", "q.sql", () => text, new EngineQueryConnection("srv", "db", "windows", true, true), isUnsaved: isUnsaved);
 
     private HistoryStore OpenHistory() => new(HistoryPath, () => HistorySettings.Default, KeyProtector.ForCurrentUser());
 

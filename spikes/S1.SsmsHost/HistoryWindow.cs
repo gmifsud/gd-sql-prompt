@@ -36,7 +36,7 @@ internal static class HistoryCommand
     {
         await joinableTaskFactory.SwitchToMainThreadAsync();
         return HistoryWindow.Choose(joinableTaskFactory) is { } text
-            ? await OpenDisconnectedAsync(services, joinableTaskFactory, text)
+            ? await OpenDisconnectedAsync(services, joinableTaskFactory, text, "Query history")
             : (true, "Query history: closed.");
     }
 
@@ -44,13 +44,15 @@ internal static class HistoryCommand
     /// SSMS connects a new query window by itself unless its script factory's public <c>OpenFileMode</c> is
     /// <c>Disconnected</c> while the window is created. When that cannot be set nothing is opened: SSMS would pick a server.
     /// </summary>
-    private static async Task<(bool Ok, string Message)> OpenDisconnectedAsync(System.IServiceProvider services, JoinableTaskFactory joinableTaskFactory, string text)
+    /// <param name="text">What to put in the window.</param>
+    /// <param name="command">The user's command, which messages start with.</param>
+    internal static async Task<(bool Ok, string Message)> OpenDisconnectedAsync(System.IServiceProvider services, JoinableTaskFactory joinableTaskFactory, string text, string command)
     {
         await joinableTaskFactory.SwitchToMainThreadAsync();
         var before = SqlFormatCommand.ActiveSqlView(services).View;
         if (!CreateDisconnected())
         {
-            return (false, "Query history: this version of SSMS cannot open a window without connecting it. Use Copy instead.");
+            return (false, $"{command}: this version of SSMS cannot open a window without connecting it. Use Copy in Query history instead.");
         }
 
         // The text goes only into a window that was not there before, never into the query the user was in.
@@ -70,15 +72,15 @@ internal static class HistoryCommand
 
         if (view is null)
         {
-            return (false, "Query history: SSMS did not open a new query window; nothing was changed. Use Copy instead.");
+            return (false, $"{command}: SSMS did not open a new query window; nothing was changed. Use Copy in Query history instead.");
         }
 
         view.TextBuffer.Replace(new Span(0, view.TextBuffer.CurrentSnapshot.Length), text); // SSMS's new-query template goes
         view.Caret.MoveTo(new SnapshotPoint(view.TextBuffer.CurrentSnapshot, 0));
         view.Caret.EnsureVisible();
         return ConnectionTracker.ReadActiveQueryConnection() is null
-            ? (true, "Query history: opened in a new window that is not connected. Nothing was run.")
-            : (false, "Query history: the text was opened, but SSMS connected the window. Check its server before running it.");
+            ? (true, $"{command}: opened in a new window that is not connected. Nothing was run.")
+            : (false, $"{command}: the text was opened, but SSMS connected the window. Check its server before running it.");
     }
 
     private static bool CreateDisconnected()

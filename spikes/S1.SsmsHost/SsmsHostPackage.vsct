@@ -41,6 +41,12 @@
           <ButtonText>SQL Companion: Query history</ButtonText>
         </Strings>
       </Button>
+      <Button guid="guidSsmsHostCmdSet" id="ReopenClosedCommand" priority="0x0106" type="Button">
+        <Parent guid="guidSHLMainMenu" id="IDG_VS_TOOLS_EXT_TOOLS" />
+        <Strings>
+          <ButtonText>SQL Companion: Reopen closed window</ButtonText>
+        </Strings>
+      </Button>
     </Buttons>
   </Commands>
 
@@ -48,6 +54,8 @@
        anything else SSMS binds to the same chord, or to its first stroke alone. -->
   <KeyBindings>
     <KeyBinding guid="guidSsmsHostCmdSet" id="FormatSqlCommand" editor="guidTextEditor" key1="K" mod1="Control" key2="Y" mod2="Control" />
+    <!-- Global, as it matters most when no query window is left. SSMS 22 binds nothing to it in any scope. -->
+    <KeyBinding guid="guidSsmsHostCmdSet" id="ReopenClosedCommand" editor="guidVSStd97" key1="T" mod1="Control Shift Alt" />
   </KeyBindings>
 
   <Symbols>
@@ -59,6 +67,7 @@
       <IDSymbol name="ExpandWildcardsCommand" value="0x0103" />
       <IDSymbol name="PickColumnsCommand" value="0x0104" />
       <IDSymbol name="QueryHistoryCommand" value="0x0105" />
+      <IDSymbol name="ReopenClosedCommand" value="0x0106" />
     </GuidSymbol>
     <!-- GUID_TextEditorFactory: the "Text Editor" scope in Tools > Options > Keyboard. -->
     <GuidSymbol name="guidTextEditor" value="{8B382828-6202-11D1-8870-0000F87579D2}" />

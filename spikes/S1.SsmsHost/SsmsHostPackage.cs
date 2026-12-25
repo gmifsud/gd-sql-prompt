@@ -19,7 +19,7 @@ namespace SqlCompanion.Spikes.S1;
 /// </summary>
 [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
 [Guid(PackageGuidString)]
-[ProvideMenuResource("Menus.ctmenu", 4)] // bumped so SSMS re-merges menus and default key bindings
+[ProvideMenuResource("Menus.ctmenu", 5)] // bumped so SSMS re-merges menus and default key bindings
 [ProvideAutoLoad(VSConstants.UICONTEXT.ShellInitialized_string, PackageAutoLoadFlags.BackgroundLoad)]
 public sealed class SsmsHostPackage : AsyncPackage
 {
@@ -33,6 +33,7 @@ public sealed class SsmsHostPackage : AsyncPackage
     private const int ExpandWildcardsCommandId = 0x0103;
     private const int PickColumnsCommandId = 0x0104;
     private const int QueryHistoryCommandId = 0x0105;
+    private const int ReopenClosedCommandId = 0x0106;
 
     private string _hostDescription = "(not captured)";
     private CompletionModeController? _modeController;
@@ -77,6 +78,7 @@ public sealed class SsmsHostPackage : AsyncPackage
             commands.AddCommand(new MenuCommand(OnExpandWildcards, new CommandID(CommandSet, ExpandWildcardsCommandId)));
             commands.AddCommand(new MenuCommand(OnPickColumns, new CommandID(CommandSet, PickColumnsCommandId)));
             commands.AddCommand(new MenuCommand(OnQueryHistory, new CommandID(CommandSet, QueryHistoryCommandId)));
+            commands.AddCommand(new MenuCommand(OnReopenClosed, new CommandID(CommandSet, ReopenClosedCommandId)));
             SpikeLog.Info($"Commands registered: Tools > SQL Companion: S1 diagnostics / completion mode (current: {CompletionModeSettings.Mode}) / format SQL.");
         }
         else
@@ -301,6 +303,27 @@ public sealed class SsmsHostPackage : AsyncPackage
             if (!ok)
             {
                 VsShellUtilities.ShowMessageBox(this, message, "SQL Companion - query history", OLEMSGICON.OLEMSGICON_WARNING, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
+            }
+        });
+    }
+
+    /// <summary>Reopen closed window (HIS-004, Ctrl+Shift+Alt+T): the last one closed without saving, then the one before.</summary>
+    private void OnReopenClosed(object sender, EventArgs e)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        _ = JoinableTaskFactory.RunAsync(async () =>
+        {
+            var (ok, message, origin) = await ReopenCommand.RunAsync(this, JoinableTaskFactory);
+            await JoinableTaskFactory.SwitchToMainThreadAsync();
+            SpikeLog.Info(message);
+            if (GetService(typeof(EnvDTE.DTE)) is EnvDTE.DTE dte)
+            {
+                dte.StatusBar.Text = message + origin; // names are shown, never logged
+            }
+
+            if (!ok)
+            {
+                VsShellUtilities.ShowMessageBox(this, message, "SQL Companion - reopen closed window", OLEMSGICON.OLEMSGICON_WARNING, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
             }
         });
     }
