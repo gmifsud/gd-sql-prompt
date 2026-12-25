@@ -197,7 +197,7 @@ public sealed class SsmsHostPackage : AsyncPackage
     }
 
     /// <summary>The active query window's connection and the engine's catalogue for it; names omitted from the log variant.</summary>
-    private (string Full, string Redacted) DescribeCatalogue(EnvDTE.DTE? dte)
+    private (string Full, string Redacted) DescribeCatalogue()
     {
         ThreadHelper.ThrowIfNotOnUIThread();
         if (!EngineHost.IsCreated)
@@ -205,23 +205,12 @@ public sealed class SsmsHostPackage : AsyncPackage
             return ("engine not started (open a query window)", "engine not started");
         }
 
-        string? path;
-        try
-        {
-            path = dte?.ActiveDocument?.FullName;
-        }
-        catch (ArgumentException)
-        {
-            path = null;
-        }
-
-        if (path is null || !path.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))
+        if (ConnectionTracker.ActiveDocumentUri() is not { } uri)
         {
             return ("activate a query window, then run diagnostics again", "no query window active");
         }
 
         var connection = ConnectionTracker.ReadActiveQueryConnection();
-        var uri = new Uri(path).AbsoluteUri;
         string status;
         using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3)))
         {
@@ -371,7 +360,7 @@ public sealed class SsmsHostPackage : AsyncPackage
         var intelliSenseCommands = dte is null ? "  (DTE unavailable)" : SsmsIntelliSense.DescribeCommands(dte);
 
         var bindings = dte is null ? "  (DTE unavailable)" : KeyBindingReport.Describe(dte, CommandSet);
-        var (catalogue, catalogueRedacted) = DescribeCatalogue(dte);
+        var (catalogue, catalogueRedacted) = DescribeCatalogue();
         var history = DescribeHistory();
 
         string Summary(bool redact) =>

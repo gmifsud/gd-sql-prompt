@@ -456,6 +456,65 @@ public sealed class EngineConnectionTests : IDisposable
     }
 
     [Fact]
+    public async Task History_ThatCannotBeStoredJustNow_IsKeptAndTriedAgain_AndNothingIsDeletedMeanwhile()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "History needs DPAPI.");
+        var ct = TestContext.Current.CancellationToken;
+        _engine.RecordHistory(Event("SELECT 'before'"));
+        Assert.Single((await _engine.SearchHistoryAsync(new EngineHistoryQuery(), ct)).Entries);
+
+        Sql("ALTER TABLE event RENAME TO away;"); // stands in for any passing storage error
+        _engine.RecordHistory(Event("SELECT 'during'"));
+        using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1)))
+        {
+            // Deleting now would let the waiting one come back afterwards.
+            Assert.NotNull(await _engine.DeleteHistoryAsync(EngineHistoryScope.All, null, null, timeout.Token));
+        }
+
+        Sql("ALTER TABLE away RENAME TO event;");
+        Assert.Null(await _engine.DeleteHistoryAsync(EngineHistoryScope.Server, null, "elsewhere", ct)); // waits for it
+        Assert.Equal(["SELECT 'during'", "SELECT 'before'"], (await _engine.SearchHistoryAsync(new EngineHistoryQuery(), ct)).Entries.Select(e => e.FirstLine));
+
+        Sql("ALTER TABLE event RENAME TO away;");
+        _engine.RecordHistory(Event("SELECT 'late'"));
+        await Task.Delay(300, ct);
+        Sql("ALTER TABLE away RENAME TO event;");
+        Assert.Null(await _engine.DeleteHistoryAsync(EngineHistoryScope.All, null, null, ct));
+        await Task.Delay(1500, ct); // longer than it waits before trying again
+        Assert.Empty((await _engine.SearchHistoryAsync(new EngineHistoryQuery(), ct)).Entries);
+
+        void Sql(string sql)
+        {
+            using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={HistoryPath};Pooling=False");
+            connection.Open();
+            using var command = connection.CreateCommand();
+#pragma warning disable CA2100 // constants of this test
+            command.CommandText = sql;
+#pragma warning restore CA2100
+            command.ExecuteNonQuery();
+        }
+    }
+
+    [Fact]
+    public async Task History_WithAnEngineThatNeverAnswers_GivesUpInTime()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Uses findstr, which reads and says nothing.");
+        using var silent = Create(() => new ProcessStartInfo("findstr", "nothing-like-this"));
+        silent.EnsureStarted();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+        var watch = Stopwatch.StartNew();
+
+        var search = silent.SearchHistoryAsync(new EngineHistoryQuery(), timeout.Token);
+        var status = silent.GetHistoryStatusAsync(timeout.Token);
+        await Task.WhenAny(Task.WhenAll(search, status), Task.Delay(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+
+        Assert.True(search.IsCompleted && status.IsCompleted, "still waiting");
+        Assert.NotNull((await search).Problem);
+        Assert.StartsWith("unavailable", await status, StringComparison.Ordinal);
+        Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(3));
+    }
+
+    [Fact]
     public async Task LastClosed_WalksBackThroughUnsavedWindows_AndAWindowClosedAgainComesFirst()
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "History needs DPAPI.");

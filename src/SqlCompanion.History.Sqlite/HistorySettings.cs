@@ -18,6 +18,9 @@ public sealed class HistorySettings
     public const int DefaultKeepDays = 90;
     public const int DefaultMaxMegabytes = 200;
 
+    /// <summary>A century; more is as good as for ever, and dates run out.</summary>
+    private const int MaxKeepDays = 36_500;
+
     private readonly ImmutableArray<Exclusion> _exclusions;
 
     private HistorySettings(string? offReason, int keepDays, int maxMegabytes, ImmutableArray<Exclusion> exclusions)
@@ -30,11 +33,13 @@ public sealed class HistorySettings
 
     public static HistorySettings Default { get; } = new(null, DefaultKeepDays, DefaultMaxMegabytes, []);
 
-    /// <summary>For a file that cannot be used. Retention keeps its defaults, so old entries still expire.</summary>
+    /// <summary>For a file that cannot be used. Nothing expires meanwhile: it may ask for longer than the defaults.</summary>
     internal static HistorySettings Broken { get; } = new("history.json cannot be read", DefaultKeepDays, DefaultMaxMegabytes, []);
 
     /// <summary>Why nothing is recorded; null when history is on.</summary>
     public string? OffReason { get; }
+
+    internal bool IsBroken => ReferenceEquals(this, Broken);
 
     public int KeepDays { get; }
 
@@ -73,7 +78,7 @@ public sealed class HistorySettings
 
         return new HistorySettings(
             file.Enabled ?? true ? null : "turned off in history.json",
-            keepDays,
+            Math.Min(keepDays, MaxKeepDays),
             maxMegabytes,
             [.. (file.Exclude ?? []).Select(ToExclusion)]);
     }

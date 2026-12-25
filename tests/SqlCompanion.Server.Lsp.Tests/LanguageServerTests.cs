@@ -85,12 +85,12 @@ public sealed class LanguageServerTests : IAsyncDisposable
     public async Task HistoryRecord_KeepsTheEvent_AndStatusCountsIt()
     {
         await InitializeAsync();
-        Task<bool> Record(object parameters) => _client.InvokeWithParameterObjectAsync<bool>("sqlwc/historyRecord", parameters, Ct);
+        Task<string> Record(object parameters) => _client.InvokeWithParameterObjectAsync<string>("sqlwc/historyRecord", parameters, Ct);
 
-        Assert.True(await Record(new { kind = "executed", windowId = "w", windowName = "q.sql", text = "SELECT 1; SELECT 2;", selectionStart = 10, selectionLength = 9, server = "srv", database = "db", login = "me" }));
-        Assert.True(await Record(new { kind = "closed", windowId = "w", windowName = "q.sql", text = "SELECT 3;", isUnsaved = true, selectionStart = 500, selectionLength = 9 }));
-        Assert.False(await Record(new { kind = "imagined", windowId = "w", windowName = "q.sql", text = "SELECT 4;" }));
-        Assert.False(await Record(new { kind = "closed" }));
+        Assert.Equal("kept", await Record(new { kind = "executed", windowId = "w", windowName = "q.sql", text = "SELECT 1; SELECT 2;", selectionStart = 10, selectionLength = 9, server = "srv", database = "db", login = "me" }));
+        Assert.Equal("kept", await Record(new { kind = "closed", windowId = "w", windowName = "q.sql", text = "SELECT 3;", isUnsaved = true, selectionStart = 500, selectionLength = 9 }));
+        Assert.Equal("refused", await Record(new { kind = "imagined", windowId = "w", windowName = "q.sql", text = "SELECT 4;" }));
+        Assert.Equal("refused", await Record(new { kind = "closed" }));
 
         var entries = _history.Search(new HistoryQuery());
         Assert.Equal([(HistoryEventKind.Closed, null), (HistoryEventKind.Executed, new HistoryConnection("srv", "db", "me"))], entries.Select(e => (e.Kind, e.Connection)));

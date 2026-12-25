@@ -59,8 +59,27 @@ internal sealed class HistoryRecorder : IOleCommandTarget
         ThreadHelper.ThrowIfNotOnUIThread();
         var window = new QueryWindow(view, document);
         Windows[uri] = window;
+        LastOpened = view;
         view.TextBuffer.Changed += window.OnChanged;
     }
+
+    /// <summary>The query window opened last: how a command recognises the one it asked SSMS for.</summary>
+    public static ITextView? LastOpened { get; private set; }
+
+    /// <summary>Another view of a buffer that is open already.</summary>
+    public static void ViewOpened(ITextBuffer buffer, ITextView view)
+    {
+        if (EngineHost.UriOf(buffer) is { } uri && Windows.TryGetValue(uri, out var window))
+        {
+            window.Add(view);
+        }
+    }
+
+    public static bool IsTracked(string uri) => Windows.ContainsKey(uri);
+
+    /// <summary>The URI under which the document now at this path was opened; null when it is not a tracked one.</summary>
+    public static string? UriOfPath(string path) =>
+        Windows.FirstOrDefault(w => string.Equals(w.Value.Path, path, StringComparison.OrdinalIgnoreCase)).Key;
 
     /// <summary>The last view of the document closed.</summary>
     public static void Closed(string uri)
@@ -73,15 +92,18 @@ internal sealed class HistoryRecorder : IOleCommandTarget
 
         Windows.Remove(uri);
         window.Stop();
-        window.Capture(EngineHistoryEvent.Closed, window.Connection);
+        window.Capture(EngineHistoryEvent.Closed, ConnectionTracker.ReadConnection(window.Editor));
     }
 
-    /// <summary>Remembers the window's connection: it can only be read while the window is active (S1 finding F4).</summary>
-    public static void Connected(string uri, EngineQueryConnection connection)
+    /// <summary>
+    /// Remembers SSMS's control for the window, which is asked for the connection each time. A remembered connection could
+    /// be an old one, and hide that the window has since moved to an excluded server.
+    /// </summary>
+    public static void Attach(string uri, object editor)
     {
         if (Windows.TryGetValue(uri, out var window))
         {
-            window.Connection = connection;
+            window.Editor = editor;
         }
     }
 
@@ -117,22 +139,16 @@ internal sealed class HistoryRecorder : IOleCommandTarget
             return;
         }
 
-        // Only the connection as it is now counts. Without one SSMS asks for a server next, and the remembered one
-        // could hide that it is an excluded server.
-        var connection = ConnectionTracker.ReadActiveQueryConnection();
-        if (connection is not null)
-        {
-            window.Connection = connection;
-        }
-
-        window.Capture(EngineHistoryEvent.Executed, connection);
+        window.Editor = ConnectionTracker.ActiveQueryEditor() ?? window.Editor;
+        window.Capture(EngineHistoryEvent.Executed, ConnectionTracker.ReadConnection(window.Editor)); // without one SSMS asks for a server next
     }
 
     /// <summary>One query window, from opening to closing. Its text is never logged.</summary>
     private sealed class QueryWindow
     {
         private readonly string _id = Guid.NewGuid().ToString("N");
-        private readonly ITextView _view;
+        private readonly ITextBuffer _buffer;
+        private readonly List<ITextView> _views = [];
         private readonly ITextDocument? _document;
         private readonly DispatcherTimer _pause;
         private ITextSnapshot? _captured;
@@ -140,13 +156,35 @@ internal sealed class HistoryRecorder : IOleCommandTarget
 
         public QueryWindow(ITextView view, ITextDocument? document)
         {
-            _view = view;
+            _buffer = view.TextBuffer;
+            Add(view);
             _document = document;
             _pause = new DispatcherTimer(DispatcherPriority.Background) { Interval = Pause };
             _pause.Tick += (_, _) => OnPause();
         }
 
-        public EngineQueryConnection? Connection { get; set; }
+        /// <summary>SSMS's control for this window; null until it has been active.</summary>
+        public object? Editor { get; set; }
+
+        public string? Path => _document?.FilePath;
+
+        /// <summary>The one used last is at the end: in a split window, that is where the selection SSMS runs is.</summary>
+        public void Add(ITextView view)
+        {
+            _views.Add(view);
+            view.GotAggregateFocus += (_, _) =>
+            {
+                _views.Remove(view);
+                _views.Add(view);
+            };
+            view.Closed += (_, _) =>
+            {
+                if (_views.Count > 1) // the last one is still needed to record the closing
+                {
+                    _views.Remove(view);
+                }
+            };
+        }
 
         public void OnChanged(object sender, TextContentChangedEventArgs e)
         {
@@ -165,15 +203,15 @@ internal sealed class HistoryRecorder : IOleCommandTarget
         public void Stop()
         {
             _pause.Stop();
-            _view.TextBuffer.Changed -= OnChanged;
+            _buffer.Changed -= OnChanged;
         }
 
         private void OnPause()
         {
             _pause.Stop();
-            if (!ReferenceEquals(_view.TextBuffer.CurrentSnapshot, _captured)) // else it was run since
+            if (!ReferenceEquals(_buffer.CurrentSnapshot, _captured)) // else it was run since
             {
-                Capture(EngineHistoryEvent.Edited, Connection);
+                Capture(EngineHistoryEvent.Edited, ConnectionTracker.ReadConnection(Editor));
             }
         }
 
@@ -181,14 +219,15 @@ internal sealed class HistoryRecorder : IOleCommandTarget
         {
             _pause.Stop();
             _typingSince = null;
-            var snapshot = _view.TextBuffer.CurrentSnapshot;
+            var snapshot = _buffer.CurrentSnapshot;
             _captured = snapshot;
 
             // SSMS runs the selection when there is one, and the whole text otherwise.
             Span? selection = null;
-            if (kind == EngineHistoryEvent.Executed && !_view.Selection.IsEmpty)
+            var view = _views[_views.Count - 1];
+            if (kind == EngineHistoryEvent.Executed && !view.Selection.IsEmpty)
             {
-                var spans = _view.Selection.SelectedSpans.Where(s => !s.IsEmpty).ToList();
+                var spans = view.Selection.SelectedSpans.Where(s => !s.IsEmpty).ToList();
                 if (spans.Count > 0)
                 {
                     selection = Span.FromBounds(spans[0].Start.Position, spans[spans.Count - 1].End.Position);
@@ -196,8 +235,10 @@ internal sealed class HistoryRecorder : IOleCommandTarget
             }
 
             // A window's log line says what happened, never what is in it.
-            SpikeLog.Info($"History: {kind}{(selection is null ? string.Empty : ", selection")}, {(connection is null ? "connection unknown" : "connected")}.");
-            var name = _document?.FilePath is { Length: > 0 } path ? Path.GetFileName(path) : "query";
+            // Not on this thread: the query is waiting, and a disk can be slow.
+            var line = $"History: {kind}{(selection is null ? string.Empty : ", selection")}, {(connection is null ? "connection unknown" : "connected")}.";
+            _ = System.Threading.Tasks.Task.Run(() => SpikeLog.Info(line));
+            var name = _document?.FilePath is { Length: > 0 } path ? System.IO.Path.GetFileName(path) : "query";
             var isUnsaved = _document?.IsDirty ?? true;
             EngineHost.Engine.RecordHistory(new EngineHistoryEvent(kind, _id, name, snapshot.GetText, connection, selection?.Start, selection?.Length, isUnsaved));
         }

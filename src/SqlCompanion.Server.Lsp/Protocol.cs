@@ -75,7 +75,8 @@ public sealed record SetConnectionParams(
 
 /// <summary>
 /// <c>sqlwc/historyRecord</c> (HIS-001): a window's text at a moment worth keeping. It carries its own text and
-/// connection, since the window may be gone, or connected elsewhere, when it arrives. The result says whether it was kept.
+/// connection, since the window may be gone, or connected elsewhere, when it arrives. The result is <c>kept</c>,
+/// <c>refused</c> (excluded, off, incomplete) or <c>failed</c>, which may work later.
 /// </summary>
 /// <param name="Kind"><c>executed</c>, <c>closed</c> or <c>edited</c>.</param>
 /// <param name="WindowId">Identifies the window while it is open.</param>

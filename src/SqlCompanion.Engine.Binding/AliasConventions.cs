@@ -188,8 +188,8 @@ internal sealed class WatchedSettingsFile<T>
                 }
 
                 _checked = now;
-                var stamp = File.Exists(_path) ? File.GetLastWriteTimeUtc(_path) : DateTime.MinValue;
-                if (stamp != _stamp)
+                var stamp = Stamp();
+                if (stamp != _stamp || stamp is null)
                 {
                     _stamp = stamp;
                     _current = stamp == DateTime.MinValue ? _defaults : Read();
@@ -197,6 +197,24 @@ internal sealed class WatchedSettingsFile<T>
 
                 return _current;
             }
+        }
+    }
+
+    /// <summary>When it was written; the earliest date when it is missing, null when that cannot be told.</summary>
+    private DateTime? Stamp()
+    {
+        try
+        {
+            File.GetAttributes(_path); // File.Exists also says no when access is denied
+            return File.GetLastWriteTimeUtc(_path);
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return DateTime.MinValue;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
         }
     }
 

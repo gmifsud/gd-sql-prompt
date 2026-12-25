@@ -84,10 +84,17 @@ internal sealed class TextViewProbe : IWpfTextViewCreationListener
         var state = buffer.Properties.GetOrCreateSingletonProperty(() => new TrackedDocument());
         if (state.Views++ > 0)
         {
+            HistoryRecorder.ViewOpened(buffer, view); // the other half of a split window
             return true;
         }
 
-        var uri = filePath is { Length: > 0 } ? new Uri(filePath).AbsoluteUri : $"ssms:buffer/{Guid.NewGuid():N}";
+        // SSMS gives a new window the name of one that was saved elsewhere since, whose URI is still in use.
+        var uri = filePath is { Length: > 0 } ? new Uri(filePath).AbsoluteUri : null;
+        if (uri is null || HistoryRecorder.IsTracked(uri))
+        {
+            uri = $"ssms:buffer/{Guid.NewGuid():N}";
+        }
+
         buffer.Properties[EngineHost.DocumentUriKey] = uri;
         state.OnChanged = (_, _) => EngineHost.Engine.Change(uri);
         buffer.Changed += state.OnChanged;

@@ -49,18 +49,19 @@ internal static class HistoryCommand
     internal static async Task<(bool Ok, string Message)> OpenDisconnectedAsync(System.IServiceProvider services, JoinableTaskFactory joinableTaskFactory, string text, string command)
     {
         await joinableTaskFactory.SwitchToMainThreadAsync();
-        var before = SqlFormatCommand.ActiveSqlView(services).View;
-        if (!CreateDisconnected())
+        var before = HistoryRecorder.LastOpened;
+        if (CreateDisconnected() is not { } created)
         {
             return (false, $"{command}: this version of SSMS cannot open a window without connecting it. Use Copy in Query history instead.");
         }
 
-        // The text goes only into a window that was not there before, never into the query the user was in.
+        // The text goes only into the very window SSMS created, once it is the active one. The user may switch to another
+        // query meanwhile, whose text must not be replaced.
         IWpfTextView? view = null;
         for (var waited = TimeSpan.Zero; waited < OpenWithin; waited += TimeSpan.FromMilliseconds(100))
         {
-            view = SqlFormatCommand.ActiveSqlView(services).View;
-            if (view is not null && !ReferenceEquals(view, before))
+            view = ReferenceEquals(ConnectionTracker.ActiveQueryEditor(), created) ? SqlFormatCommand.ActiveSqlView(services).View : null;
+            if (view is not null && !ReferenceEquals(HistoryRecorder.LastOpened, before) && ReferenceEquals(HistoryRecorder.LastOpened, view))
             {
                 break;
             }
@@ -72,18 +73,22 @@ internal static class HistoryCommand
 
         if (view is null)
         {
-            return (false, $"{command}: SSMS did not open a new query window; nothing was changed. Use Copy in Query history instead.");
+            return (false, $"{command}: the new query window did not come to the front, so it was left as it is. Use Copy in Query history instead.");
+        }
+
+        if (ConnectionTracker.ReadConnection(created) is not null)
+        {
+            return (false, $"{command}: SSMS connected the new window, so it was left empty. Use Copy in Query history instead, and check the server.");
         }
 
         view.TextBuffer.Replace(new Span(0, view.TextBuffer.CurrentSnapshot.Length), text); // SSMS's new-query template goes
         view.Caret.MoveTo(new SnapshotPoint(view.TextBuffer.CurrentSnapshot, 0));
         view.Caret.EnsureVisible();
-        return ConnectionTracker.ReadActiveQueryConnection() is null
-            ? (true, $"{command}: opened in a new window that is not connected. Nothing was run.")
-            : (false, $"{command}: the text was opened, but SSMS connected the window. Check its server before running it.");
+        return (true, $"{command}: opened in a new window that is not connected. Nothing was run.");
     }
 
-    private static bool CreateDisconnected()
+    /// <returns>SSMS's control for the new window; null when there is none.</returns>
+    private static object? CreateDisconnected()
     {
         ThreadHelper.ThrowIfNotOnUIThread();
         var factory = ConnectionTracker.ScriptFactory();
@@ -92,7 +97,7 @@ internal static class HistoryCommand
             .FirstOrDefault(m => m.Name == "CreateNewBlankScript" && m.GetParameters().Length == 1 && m.GetParameters()[0].ParameterType.IsEnum);
         if (mode is not { CanRead: true, CanWrite: true, PropertyType.IsEnum: true } || create is null || !Enum.IsDefined(mode.PropertyType, "Disconnected"))
         {
-            return false;
+            return null;
         }
 
         try
@@ -101,19 +106,17 @@ internal static class HistoryCommand
             mode.SetValue(factory, Enum.Parse(mode.PropertyType, "Disconnected"));
             try
             {
-                create.Invoke(factory, [Enum.Parse(create.GetParameters()[0].ParameterType, "Sql")]);
+                return create.Invoke(factory, [Enum.Parse(create.GetParameters()[0].ParameterType, "Sql")]);
             }
             finally
             {
                 mode.SetValue(factory, usual); // the user's own new windows connect as always
             }
-
-            return true;
         }
         catch (Exception exception) when (exception is TargetInvocationException or ArgumentException)
         {
             SpikeLog.Info($"Query history: SSMS could not create a window ({(exception.InnerException ?? exception).GetType().Name}).");
-            return false;
+            return null;
         }
     }
 }

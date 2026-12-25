@@ -14,9 +14,6 @@ internal static partial class SecretMask
 {
     private const string Mask = "***";
 
-    /// <summary>Tokens between a declared variable and its value: <c>@pwd AS nvarchar(50) =</c>, with room to spare.</summary>
-    private const int MaxTypeTokens = 10;
-
     private static readonly string[] SecretNames = ["PASSWORD", "PASSWD", "PWD", "SECRET", "PASSPHRASE"];
 
     public static MaskedText Apply(string text)
@@ -36,11 +33,7 @@ internal static partial class SecretMask
             }
             else if (tokens[i].Kind == SyntaxKind.StringLiteralToken)
             {
-                foreach (Match match in PairInString().Matches(tokens[i].Text))
-                {
-                    var secret = match.Groups["value"];
-                    edits.Add(new Edit(tokens[i].Position + secret.Index, secret.Length, Mask));
-                }
+                AddPairsInString(tokens[i], edits);
             }
         }
 
@@ -70,18 +63,45 @@ internal static partial class SecretMask
         var i = name + 1;
         if (tokens[name].Kind == SyntaxKind.VariableToken)
         {
-            while (i < tokens.Length && i <= name + MaxTypeTokens && IsPartOfType(tokens[i]))
-            {
-                i++;
-            }
+            i = SkipType(tokens, i);
         }
 
         return i + 1 < tokens.Length && tokens[i].Kind == SyntaxKind.EqualsToken && IsValue(tokens[i + 1]) ? i + 1 : null;
     }
 
-    private static bool IsPartOfType(SyntaxToken token) => token.Kind is
-        SyntaxKind.IdentifierToken or SyntaxKind.KeywordToken or SyntaxKind.QuotedIdentifierToken or SyntaxKind.NumericLiteralToken
-        or SyntaxKind.OpenParenToken or SyntaxKind.CloseParenToken or SyntaxKind.DotToken;
+    /// <summary>
+    /// Past the type of a declared variable: <c>[AS] name[.name] [(size)] [NOT] [NULL]</c>. No more than that, or
+    /// <c>SELECT @pwd FROM t WHERE Name = 'x'</c> would be taken for a declaration.
+    /// </summary>
+    private static int SkipType(ImmutableArray<SyntaxToken> tokens, int i)
+    {
+        SkipWord("AS");
+        if (!IsName(i))
+        {
+            return i;
+        }
+
+        i++;
+        if (Is(i, SyntaxKind.DotToken) && IsName(i + 1))
+        {
+            i += 2;
+        }
+
+        if (Is(i, SyntaxKind.OpenParenToken) && Is(i + 2, SyntaxKind.CloseParenToken))
+        {
+            i += 3;
+        }
+
+        SkipWord("NOT");
+        SkipWord("NULL");
+        return i;
+
+        bool Is(int at, SyntaxKind kind) => at < tokens.Length && tokens[at].Kind == kind;
+
+        bool IsName(int at) => at < tokens.Length && tokens[at].Kind is SyntaxKind.IdentifierToken or SyntaxKind.KeywordToken or SyntaxKind.QuotedIdentifierToken;
+
+        void SkipWord(string word) => i += i < tokens.Length && tokens[i].Text.Equals(word, StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+    }
 
     /// <summary>A string, also in double quotes (<c>QUOTED_IDENTIFIER OFF</c>), or a password hash.</summary>
     private static bool IsValue(SyntaxToken token) =>
@@ -96,8 +116,87 @@ internal static partial class SecretMask
     });
 
     /// <summary><c>Password=…;</c> in a connection string, or <c>PASSWORD = ''…''</c> in dynamic SQL (quotes doubled).</summary>
-    [GeneratedRegex("""(?:password|passwd|pwd|secret|passphrase|accountkey|sharedaccesskey)\s*=\s*(?<value>N?''(?:[^']|'''')*''(?!')|"[^"]*"|\{[^}]*\}|[^;'"\s][^;'"]*)""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex PairInString();
+    private static void AddPairsInString(SyntaxToken literal, ImmutableArray<Edit>.Builder edits)
+    {
+        var text = literal.Text;
+        var first = text.IndexOf('\'') + 1;
+        var end = text.Length > first && text[^1] == '\'' ? text.Length - 1 : text.Length;
+        var pair = NameInString().Match(text);
+        while (pair.Success)
+        {
+            var start = pair.Index + pair.Length;
+
+            // An odd number of '' before it: the name is in a string inside this one, whose own quotes are doubled again.
+            var isNested = text.AsSpan(first, start - first).Count('\'') / 2 % 2 == 1;
+            var stop = EndOfSecret(text, start, end, isNested);
+            if (stop > start)
+            {
+                edits.Add(new Edit(literal.Position + start, stop - start, Mask));
+            }
+
+            pair = NameInString().Match(text, stop);
+        }
+    }
+
+    /// <summary>Where the value ends. One that is quoted but never closed takes the rest: too much is masked rather than too little.</summary>
+    private static int EndOfSecret(string text, int start, int end, bool isNested)
+    {
+        var apostrophe = isNested ? "''''" : "''";
+        var unicode = start < end && text[start] is 'N' or 'n' && StartsWith(start + 1, apostrophe) ? 1 : 0;
+        if (StartsWith(start + unicode, apostrophe))
+        {
+            return Closing(start + unicode, apostrophe);
+        }
+
+        if (StartsWith(start, "\"") || StartsWith(start, "{"))
+        {
+            return Closing(start, text[start] == '{' ? "}" : "\"");
+        }
+
+        for (var i = start; i < end; i++)
+        {
+            if (text[i] == ';' || text[i] == '"' && (i + 1 == end || !char.IsLetterOrDigit(text[i + 1])))
+            {
+                return i;
+            }
+
+            if (text[i] == '\'')
+            {
+                if (isNested && !StartsWith(i, apostrophe))
+                {
+                    return i; // the inner string ends here
+                }
+
+                i += apostrophe.Length - 1;
+            }
+        }
+
+        return end;
+
+        bool StartsWith(int at, string what) => at + what.Length <= end && string.CompareOrdinal(text, at, what, 0, what.Length) == 0;
+
+        // Doubled, it is part of the value.
+        int Closing(int opening, string quote)
+        {
+            for (var i = opening + quote.Length; i < end; i++)
+            {
+                if (StartsWith(i, quote))
+                {
+                    if (!StartsWith(i + quote.Length, quote))
+                    {
+                        return i + quote.Length;
+                    }
+
+                    i += 2 * quote.Length - 1;
+                }
+            }
+
+            return end;
+        }
+    }
+
+    [GeneratedRegex("""(?:password|passwd|pwd|secret|passphrase|accountkey|sharedaccesskey)\s*=\s*""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex NameInString();
 }
 
 /// <summary>One replacement, in offsets of the original text.</summary>

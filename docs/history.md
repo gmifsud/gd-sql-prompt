@@ -92,7 +92,12 @@ Without DPAPI (macOS, Linux) history stays off. There is no unencrypted fallback
 - Adding an exclusion does not remove what is already stored. *Delete history for this server* does. It also takes
   copies of those queries that were opened from the history and never connected.
 
-Expired revisions are removed at start-up and hourly, with SQLite's `secure_delete` so freed pages are overwritten.
+- While the file is broken nothing expires either: it may ask to keep entries for longer than the defaults.
+
+Expired revisions are removed when the store is first used and hourly, also while nothing is recorded, with SQLite's
+`secure_delete` so freed pages are overwritten. The size limit counts the whole file and is checked after every entry; a
+single text too large for it is refused rather than pushing out everything else. Deleting waits for queries still being
+stored, and is reported as failed if another SSMS keeps the old pages in use.
 Copies in backups or SSD wear-levelling are beyond its reach, though they stay encrypted.
 
 ## In SSMS
@@ -107,7 +112,8 @@ Copies in backups or SSD wear-levelling are beyond its reach, though they stay e
 connected**, because running a development script on production is the mistake to prevent: SSMS asks for a server when
 you run it. The dialog shows the server it came from. SSMS connects new windows by itself unless its script factory's
 public `OpenFileMode` is `Disconnected`, so that is set while the window is created and then put back. If a version of
-SSMS lacks it, nothing is opened and *Copy* remains.
+SSMS lacks it, nothing is opened and *Copy* remains. The text goes only into the very window SSMS created, once it is in
+front and has no connection; if the user moves to another query meanwhile, that one is never touched.
 
 *S1 diagnostics* shows whether history is on, the number of entries, the size, and why recording is off if it is.
 
@@ -135,6 +141,9 @@ SSMS extension                               Engine (sqlwc-lsp, out of process)
   passes it on at once, and posts the editor's immutable snapshot in the background.
 - Each event is held until the engine confirms it. If the engine is restarting, up to 50 wait in memory; they are lost if
   SSMS ends first.
+- The window is asked for its connection each time, also when it closes or typing pauses. A remembered one could be old
+  and hide that the window has since moved to an excluded server.
+- An event that cannot be stored just then, such as while the file is locked, is tried again five times.
 - A run counts only the connection the window has at that moment. If it has none, SSMS asks for a server next, so the
   event is stored without one, or not at all while exclusions exist.
 - The window itself is asked whether it has a connection. SSMS's "active connection" falls back to Object Explorer's
@@ -232,6 +241,15 @@ Slice 4, in SSMS 22.11 with a temporary history (2026-12-25), running the comman
 Ctrl+Shift+Alt+T is bound to nothing else among SSMS's 723 key bindings; pressing the keys themselves was not tried.
 SSMS's own *Restore closed tab* (Ctrl+K, Ctrl+Z) is left as it is. What was reopened is remembered until SSMS closes, so
 after a restart the command starts from the last closed window again.
+
+A review of the pull request then found 18 more faults, fixed in 0.28.1. The worst: parts of quoted passwords survived
+masking, a deleted history could be written back by queries still waiting, a window could be recorded under the server it
+was connected to before, and reopening could overwrite a query the user had just switched to. Each fix in the store,
+masking, settings and engine client has a test that failed first; the exception is the hourly clean-up timer. Those in
+the extension were tried in SSMS: closing and leaving SSMS while connected, closing after disconnecting, running a
+renamed query, a split window, and switching tabs while a query was being reopened.
+
+One finding was left as it is: of several unsaved windows with the *same* text, one comes back, since nothing is lost.
 
 ## Acceptance
 

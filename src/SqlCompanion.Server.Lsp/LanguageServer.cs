@@ -32,6 +32,7 @@ public sealed class LanguageServer : IDisposable
     private readonly IColumnPickerService? columns;
     private readonly UsageHistory? usage;
     private readonly HistoryStore? history;
+    private readonly Timer? _pruning;
     private readonly DocumentStore _documents = new();
     private readonly ConcurrentDictionary<string, int> _analysisGeneration = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _publishing = new(1, 1);
@@ -42,6 +43,12 @@ public sealed class LanguageServer : IDisposable
         IColumnPickerService? columns = null, UsageHistory? usage = null, HistoryStore? history = null)
     {
         this.history = history;
+        if (history is not null)
+        {
+            // Entries expire also when nothing is recorded or searched. Not at once: starting up has better things to do.
+            _pruning = new Timer(_ => history.Prune(), null, TimeSpan.FromMinutes(1), TimeSpan.FromHours(1));
+        }
+
         this.usage = usage;
         this.signatures = signatures;
         this.columns = columns;
@@ -60,6 +67,7 @@ public sealed class LanguageServer : IDisposable
     public void Dispose()
     {
         _publishing.Dispose();
+        _pruning?.Dispose();
         history?.Dispose();
     }
 
@@ -204,7 +212,7 @@ public sealed class LanguageServer : IDisposable
     /// path, as are the other history requests: a long search must not delay completion.
     /// </summary>
     [JsonRpcMethod("sqlwc/historyRecord", UseSingleObjectParameterDeserialization = true)]
-    public async Task<bool> HistoryRecordAsync(HistoryRecordParams parameters)
+    public async Task<string> HistoryRecordAsync(HistoryRecordParams parameters)
     {
         ArgumentNullException.ThrowIfNull(parameters);
         HistoryEventKind? kind = parameters.Kind switch
@@ -216,7 +224,7 @@ public sealed class LanguageServer : IDisposable
         };
         if (history is null || kind is null || parameters.Text is null || parameters.WindowId is null)
         {
-            return false;
+            return "refused";
         }
 
         var connection = parameters.Server is null || parameters.Database is null
@@ -229,7 +237,12 @@ public sealed class LanguageServer : IDisposable
                 : null,
             IsUnsaved = parameters.IsUnsaved,
         };
-        return await Task.Run(() => history.Record(capture)).ConfigureAwait(false);
+        return await Task.Run(() => history.Keep(capture)).ConfigureAwait(false) switch
+        {
+            HistoryOutcome.Kept => "kept",
+            HistoryOutcome.Refused => "refused",
+            _ => "failed",
+        };
     }
 
     [JsonRpcMethod("sqlwc/historyStatus")]

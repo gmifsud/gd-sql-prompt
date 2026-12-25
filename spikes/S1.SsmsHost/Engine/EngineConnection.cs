@@ -462,6 +462,10 @@ public sealed class EngineConnection : IDisposable
     /// <summary>History events held while the engine is down; the oldest go first beyond this.</summary>
     public const int MaxQueuedHistory = 50;
 
+    /// <summary>How often an event is offered again when the store cannot take it just then, and how long apart.</summary>
+    private const int HistoryAttempts = 5;
+    private static readonly TimeSpan HistoryRetry = TimeSpan.FromSeconds(1);
+
     /// <summary>Closing SSMS closes every window at once: how long its last history events may take to be stored.</summary>
     private static readonly TimeSpan HistoryFlush = TimeSpan.FromSeconds(2);
 
@@ -972,6 +976,7 @@ public sealed class EngineConnection : IDisposable
 
     private async Task SendHistoryAsync()
     {
+        var failures = 0; // of the event at the front
         while (true)
         {
             EngineHistoryEvent next;
@@ -1001,7 +1006,7 @@ public sealed class EngineConnection : IDisposable
                 try
                 {
                     await ready.ConfigureAwait(false);
-                    await rpc.InvokeWithParameterObjectAsync<bool>("sqlwc/historyRecord", new
+                    var outcome = await rpc.InvokeWithParameterObjectAsync<string>("sqlwc/historyRecord", new
                     {
                         kind = next.Kind,
                         windowId = next.WindowId,
@@ -1014,6 +1019,17 @@ public sealed class EngineConnection : IDisposable
                         database = next.Connection?.Database,
                         login = next.Connection?.UserName,
                     }).ConfigureAwait(false);
+                    if (outcome == "failed" && ++failures < HistoryAttempts)
+                    {
+                        await Task.Delay(HistoryRetry).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    if (outcome == "failed")
+                    {
+                        _log("History: an event was dropped, as it could not be stored.");
+                    }
+
                     isDone = true; // kept, or refused on purpose (excluded, off)
                 }
                 catch (RemoteInvocationException exception)
@@ -1028,6 +1044,7 @@ public sealed class EngineConnection : IDisposable
 
             if (isDone)
             {
+                failures = 0;
                 lock (_gate)
                 {
                     if (_history.Count > 0 && ReferenceEquals(_history.Peek(), next)) // not if it was dropped meanwhile
@@ -1060,7 +1077,7 @@ public sealed class EngineConnection : IDisposable
 
         try
         {
-            await ready.ConfigureAwait(false);
+            await WhenReadyAsync(ready, cancellationToken).ConfigureAwait(false);
             var status = await rpc.InvokeWithCancellationAsync<JToken>("sqlwc/historyStatus", null, cancellationToken).ConfigureAwait(false);
             var state = status?.Value<string>("offReason") is { } reason ? $"off: {reason}" : "on";
             var notice = status?.Value<string>("notice") is { } message ? $"; {message}" : string.Empty;
@@ -1133,8 +1150,34 @@ public sealed class EngineConnection : IDisposable
     /// <summary>HIS-007: null when it is gone, otherwise why not.</summary>
     public async Task<string?> DeleteHistoryAsync(EngineHistoryScope scope, long? id, string? server, CancellationToken cancellationToken)
     {
+        // What was captured before must be stored first, or it would come back afterwards.
+        if (!await IsHistorySentAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return "recent queries are still being stored; try again in a moment";
+        }
+
         var (result, problem) = await AskHistoryAsync("sqlwc/historyDelete", new { scope = scope.ToString().ToLowerInvariant(), id, server }, cancellationToken).ConfigureAwait(false);
-        return problem ?? (result?.Type == JTokenType.Boolean && result.Value<bool>() ? null : "the history file could not be changed");
+        return problem ?? (result?.Type == JTokenType.Boolean && result.Value<bool>() ? null : "not everything could be removed from the history file, perhaps because another SSMS is using it; try again in a moment");
+    }
+
+    private async Task<bool> IsHistorySentAsync(CancellationToken cancellationToken)
+    {
+        EnsureStarted();
+        Task sending;
+        lock (_gate)
+        {
+            sending = _historySending;
+        }
+
+        await Task.WhenAny(sending, Task.Delay(Timeout.Infinite, cancellationToken)).ConfigureAwait(false);
+        return sending.IsCompleted;
+    }
+
+    /// <summary>Waits for the handshake, but no longer than the caller does: an engine can hang while starting.</summary>
+    private static async Task WhenReadyAsync(Task ready, CancellationToken cancellationToken)
+    {
+        await Task.WhenAny(ready, Task.Delay(Timeout.Infinite, cancellationToken)).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
     }
 
     private async Task<(JToken? Result, string? Problem)> AskHistoryAsync(string method, object? parameters, CancellationToken cancellationToken)
@@ -1155,7 +1198,7 @@ public sealed class EngineConnection : IDisposable
 
         try
         {
-            await ready.ConfigureAwait(false);
+            await WhenReadyAsync(ready, cancellationToken).ConfigureAwait(false);
             await Task.WhenAny(sending, Task.Delay(HistoryFlush, cancellationToken)).ConfigureAwait(false); // so a window closed just now is included
             var result = parameters is null
                 ? await rpc.InvokeWithCancellationAsync<JToken>(method, null, cancellationToken).ConfigureAwait(false)

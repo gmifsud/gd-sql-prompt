@@ -257,6 +257,70 @@ public sealed class HistoryStoreTests : IDisposable
     }
 
     [Fact]
+    public void Opening_PrunesToo_EvenWhileRecordingIsOff()
+    {
+        Execute(Store(), "SELECT 'old';");
+        CloseAll();
+        Wait(minutes: 100 * 24 * 60);
+        _settings = Settings("""{ "enabled": false }""");
+
+        Assert.Empty(Store().Search(new HistoryQuery()));
+        Assert.Equal(0, Scalar("SELECT COUNT(*) FROM revision"));
+    }
+
+    [Fact]
+    public void ABrokenSettingsFile_NeverDeletesByTheDefaults()
+    {
+        _settings = Settings("""{ "keepDays": 1000 }""");
+        var store = Store();
+        Execute(store, "SELECT 'old';");
+        Wait(minutes: 100 * 24 * 60);
+        _settings = HistorySettings.Broken;
+        store.Prune();
+
+        Assert.Single(store.Search(new HistoryQuery()));
+    }
+
+    [Fact]
+    public void Pruning_WithoutAFile_DoesNotCreateOne()
+    {
+        Store().Prune();
+
+        Assert.False(File.Exists(DatabasePath));
+    }
+
+    [Fact]
+    public void KeepingForMillionsOfDays_StillRecordsAndPrunesBySize()
+    {
+        _settings = Settings("""{ "keepDays": 2000000000 }""");
+        var store = Store();
+
+        Assert.True(Execute(store, "SELECT 1;"));
+        store.Prune();
+        Assert.Single(store.Search(new HistoryQuery()));
+    }
+
+    [Fact]
+    public void Size_IsKept_WithinTheHour_AndOneTooLargeIsRefusedRatherThanReplacingEverything()
+    {
+        _settings = Settings("""{ "maxMegabytes": 1 }""");
+        var store = Store();
+        static string Sql(int i, int bytes) => $"-- {i}\n{Convert.ToHexString(RandomNumberGenerator.GetBytes(bytes))}";
+        for (var i = 0; i < 40; i++)
+        {
+            Assert.True(Execute(store, Sql(i, 50_000))); // no time passes, so nothing is due
+            Assert.InRange(store.Status.Bytes, 1, 1024 * 1024);
+        }
+
+        var kept = store.Search(new HistoryQuery()).Length;
+        Assert.False(Execute(store, Sql(99, 2_000_000)));
+        Assert.Equal(kept, store.Search(new HistoryQuery()).Length);
+        Assert.Equal("-- 39", store.Search(new HistoryQuery())[0].FirstLine);
+        CloseAll();
+        Assert.InRange(new FileInfo(DatabasePath).Length, 1, 1024 * 1024);
+    }
+
+    [Fact]
     public void Size_IsLimited_OldestFirst_AndTheFileShrinks()
     {
         _settings = Settings("""{ "maxMegabytes": 1 }""");
@@ -357,6 +421,43 @@ public sealed class HistoryStoreTests : IDisposable
     }
 
     [Fact]
+    public void DeletedIds_AreNotUsedAgain()
+    {
+        var store = Store();
+        Execute(store, "SELECT 1;");
+        Execute(store, "SELECT 2;");
+        var last = store.Search(new HistoryQuery())[0].Id;
+
+        store.Delete(last);
+        Execute(store, "SELECT 3;");
+        Assert.Equal(last + 1, store.Search(new HistoryQuery())[0].Id);
+
+        store.DeleteAll();
+        Execute(store, "SELECT 4;");
+        Assert.Equal(last + 2, store.Search(new HistoryQuery())[0].Id);
+    }
+
+    [Fact]
+    public void Deleting_IsNotReportedAsDone_WhileAnotherReaderKeepsTheOldPages()
+    {
+        var store = Store();
+        Execute(store, "SELECT 1;");
+        using (var reader = new SqliteConnection($"Data Source={DatabasePath};Pooling=False"))
+        {
+            reader.Open();
+            using var transaction = reader.BeginTransaction(deferred: true);
+            using var command = reader.CreateCommand();
+            command.CommandText = "SELECT COUNT(*) FROM event;";
+            command.ExecuteScalar();
+
+            Assert.False(store.DeleteAll());
+        }
+
+        Assert.True(store.DeleteAll());
+        Assert.Equal(0, new FileInfo(DatabasePath + "-wal").Length);
+    }
+
+    [Fact]
     public async Task SeveralProcesses_CanStartAndRecordAtOnce()
     {
         var stores = Enumerable.Range(0, 4).Select(_ => Store()).ToList();
@@ -384,6 +485,28 @@ public sealed class HistoryStoreTests : IDisposable
         Assert.Single(store.Search(new HistoryQuery()));
         Assert.Single(SetAside());
         Assert.Contains("set aside", store.Status.Notice, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void DamageFoundWhileSearching_SetsTheFileAside_RatherThanThrowing()
+    {
+        var store = Store();
+        for (var i = 0; i < 400; i++)
+        {
+            Execute(store, $"SELECT {i}, '{Convert.ToHexString(RandomNumberGenerator.GetBytes(300))}';");
+        }
+
+        CloseAll();
+        using (var file = File.OpenWrite(DatabasePath))
+        {
+            file.Position = 16 * 4096; // past the schema, the roots and the key
+            file.Write(Enumerable.Repeat((byte)0xEE, (int)(file.Length - file.Position)).ToArray());
+        }
+
+        var damaged = Store();
+        Assert.Empty(damaged.Search(new HistoryQuery()));
+        Assert.Single(SetAside());
+        Assert.True(Execute(damaged, "SELECT 'after';"));
     }
 
     [Fact]

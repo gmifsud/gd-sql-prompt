@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -29,7 +31,13 @@ public sealed class HistoryStore : IDisposable
     /// <summary>Revisions read and decrypted at a time while searching.</summary>
     private const int SearchBatch = 5000;
 
+    /// <summary>What an empty file and a revision's own overhead take, generously.</summary>
+    private const int Overhead = 64 * 1024;
+
     private static readonly TimeSpan PruneInterval = TimeSpan.FromHours(1);
+
+    /// <summary>How long deleting waits for other engines to finish reading, so that nothing is left in the log.</summary>
+    private static readonly TimeSpan ReclaimWithin = TimeSpan.FromSeconds(2);
 
     /// <summary>An edit replaces the window's previous one this soon after it.</summary>
     private static readonly TimeSpan EditReplaces = TimeSpan.FromMinutes(10);
@@ -78,13 +86,16 @@ public sealed class HistoryStore : IDisposable
         }
     }
 
-    /// <summary>Keeps the window's text, its secrets masked. False when it is excluded, empty, or history is off.</summary>
-    public bool Record(HistoryCapture capture)
+    /// <summary>Keeps the window's text, its secrets masked. Whether it did; <see cref="Keep"/> says why not.</summary>
+    public bool Record(HistoryCapture capture) => Keep(capture) == HistoryOutcome.Kept;
+
+    /// <inheritdoc cref="Record"/>
+    public HistoryOutcome Keep(HistoryCapture capture)
     {
         ArgumentNullException.ThrowIfNull(capture);
         if (string.IsNullOrWhiteSpace(capture.Text) || !_settings().Allows(capture.Connection))
         {
-            return false;
+            return HistoryOutcome.Refused;
         }
 
         var masked = SecretMask.Apply(capture.Text);
@@ -92,19 +103,25 @@ public sealed class HistoryStore : IDisposable
         var details = new EventDetails(
             capture.WindowName, capture.Connection?.Server, capture.Connection?.Database, capture.Connection?.Login,
             selection?.Start, selection?.Length, capture.IsUnsaved);
-        return Run("record", () =>
-        {
-            if (_time.GetUtcNow() - _pruned >= PruneInterval)
+        var outcome = Run(
+            "record",
+            () =>
             {
-                PruneNow();
-            }
+                var limit = _settings().MaxMegabytes * 1024L * 1024L;
+                if (!Write(cipher => Insert(cipher, capture, masked, JsonSerializer.Serialize(details, HistoryStoreJsonContext.Default.EventDetails), limit)))
+                {
+                    return HistoryOutcome.Refused;
+                }
 
-            return Write(cipher =>
-            {
-                Insert(cipher, capture, masked, JsonSerializer.Serialize(details, HistoryStoreJsonContext.Default.EventDetails));
-                return true;
-            });
-        });
+                if (UsedBytes() > limit)
+                {
+                    PruneNow();
+                }
+
+                return HistoryOutcome.Kept;
+            },
+            HistoryOutcome.Failed);
+        return outcome == HistoryOutcome.Failed && _unavailable is not null ? HistoryOutcome.Refused : outcome; // off for the session
     }
 
     /// <summary>Texts that match, newest first, each listed once with its latest matching event.</summary>
@@ -137,8 +154,7 @@ public sealed class HistoryStore : IDisposable
     public bool Delete(long id) => Run("delete", () =>
     {
         Write(_ => Execute("DELETE FROM event WHERE revision_id = (SELECT revision_id FROM event WHERE id = $id);", ("$id", id)) + DropUnusedRevisions());
-        Reclaim();
-        return true;
+        return Reclaim(ReclaimWithin);
     });
 
     /// <summary>
@@ -158,8 +174,7 @@ public sealed class HistoryStore : IDisposable
 
             bool IsOnServer(StoredEvent e) => string.Equals(e.Details.Server, server, StringComparison.OrdinalIgnoreCase);
         });
-        Reclaim();
-        return deleted;
+        return Reclaim(ReclaimWithin) ? deleted : null;
     });
 
     /// <summary>Removes everything, the key included, and any file that was set aside. False when that failed.</summary>
@@ -172,18 +187,26 @@ public sealed class HistoryStore : IDisposable
             StoreNewKey();
             return true;
         });
-        Reclaim();
         DeleteSetAside(except: null);
         _notice = null;
-        return true;
+        return Reclaim(ReclaimWithin); // until then the log still holds the old key
     });
 
-    /// <summary>Removes expired entries, then the oldest beyond the size limit. Recording does this hourly by itself.</summary>
-    public void Prune() => Run("prune", () =>
+    /// <summary>
+    /// Removes expired entries, then the oldest beyond the size limit. Using the store does this hourly by itself; the
+    /// engine also calls it, for when nothing is recorded.
+    /// </summary>
+    public void Prune()
     {
-        PruneNow();
-        return true;
-    });
+        if (File.Exists(_path)) // else there is nothing to remove, and no reason to create it
+        {
+            Run("prune", () =>
+            {
+                PruneNow();
+                return true;
+            });
+        }
+    }
 
     public void Dispose()
     {
@@ -196,10 +219,29 @@ public sealed class HistoryStore : IDisposable
 
     // ───────────────────────────── operations ─────────────────────────────
 
-    private void Insert(HistoryCipher cipher, HistoryCapture capture, MaskedText masked, string details)
+    /// <summary>False when the text would take all the space allowed by itself, pushing out everything else.</summary>
+    private bool Insert(HistoryCipher cipher, HistoryCapture capture, MaskedText masked, string details, long limit)
     {
         var now = _time.GetUtcNow().ToUnixTimeMilliseconds();
         var window = cipher.Mac(capture.WindowId);
+
+        // The write lock is held, so the next id is known before the row is encrypted and bound to it.
+        var mac = cipher.Mac(masked.Text);
+        var revision = Query("SELECT id FROM revision WHERE text_mac = $mac;", r => (long?)r.GetInt64(0), ("$mac", mac)).FirstOrDefault();
+        if (revision is null)
+        {
+            revision = Scalar("SELECT COALESCE(MAX(id), 0) + 1 FROM revision;");
+            var payload = cipher.Encrypt(masked.Text, RevisionContext(revision.Value));
+            if (payload.Length > limit - Overhead)
+            {
+                return false;
+            }
+
+            Execute(
+                "INSERT INTO revision (id, text_mac, masked, payload) VALUES ($id, $mac, $masked, $payload);",
+                ("$id", revision), ("$mac", mac), ("$masked", masked.IsMasked ? 1 : 0), ("$payload", payload));
+        }
+
         if (capture.Kind == HistoryEventKind.Edited)
         {
             var previous = Query(
@@ -210,26 +252,20 @@ public sealed class HistoryStore : IDisposable
             {
                 // Only this text can have become unused: looking at all of them would cost more with every entry kept.
                 Execute("DELETE FROM event WHERE id = $id;", ("$id", previous.Id));
-                Execute("DELETE FROM revision WHERE id = $id AND NOT EXISTS (SELECT 1 FROM event WHERE revision_id = $id);", ("$id", previous.Revision));
+                Execute(
+                    "DELETE FROM revision WHERE id = $id AND id <> $current AND NOT EXISTS (SELECT 1 FROM event WHERE revision_id = $id);",
+                    ("$id", previous.Revision), ("$current", revision));
             }
         }
 
-        // The write lock is held, so the next id is known before the row is encrypted and bound to it.
-        var mac = cipher.Mac(masked.Text);
-        var revision = Query("SELECT id FROM revision WHERE text_mac = $mac;", r => (long?)r.GetInt64(0), ("$mac", mac)).FirstOrDefault();
-        if (revision is null)
-        {
-            revision = Scalar("SELECT COALESCE(MAX(id), 0) + 1 FROM revision;");
-            Execute(
-                "INSERT INTO revision (id, text_mac, masked, payload) VALUES ($id, $mac, $masked, $payload);",
-                ("$id", revision), ("$mac", mac), ("$masked", masked.IsMasked ? 1 : 0), ("$payload", cipher.Encrypt(masked.Text, RevisionContext(revision.Value))));
-        }
-
-        var id = Scalar("SELECT COALESCE(MAX(id), 0) + 1 FROM event;");
+        // Never one that was used before: hosts remember ids, and a deleted entry's must not come to mean another.
+        var id = Scalar("SELECT MAX(COALESCE((SELECT value FROM meta WHERE name = 'last_event'), 0), COALESCE((SELECT MAX(id) FROM event), 0)) + 1;");
+        Execute("INSERT INTO meta (name, value) VALUES ('last_event', $id) ON CONFLICT (name) DO UPDATE SET value = excluded.value;", ("$id", id));
         Execute(
             "INSERT INTO event (id, revision_id, window_id, kind, at, details) VALUES ($id, $revision, $window, $kind, $at, $details);",
             ("$id", id), ("$revision", revision), ("$window", window), ("$kind", (int)capture.Kind), ("$at", now),
             ("$details", cipher.Encrypt(details, EventContext(id, revision.Value, (int)capture.Kind, now))));
+        return true;
     }
 
     private ImmutableArray<HistoryEntry> Find(HistoryCipher cipher, HistoryQuery query)
@@ -345,13 +381,31 @@ public sealed class HistoryStore : IDisposable
     /// Decrypts on all cores while the rows are still being read, keeping their order. The rows are read one at a time,
     /// as a SQLite connection requires, whichever thread asks for the next.
     /// </summary>
-    private static List<TResult> WhileReading<TRow, TResult>(IEnumerable<TRow> rows, Func<TRow, TResult> decrypt) =>
-        [.. rows.AsParallel().AsOrdered().WithMergeOptions(ParallelMergeOptions.FullyBuffered).Select(decrypt)];
+    private static List<TResult> WhileReading<TRow, TResult>(IEnumerable<TRow> rows, Func<TRow, TResult> decrypt)
+    {
+        try
+        {
+            return [.. rows.AsParallel().AsOrdered().WithMergeOptions(ParallelMergeOptions.FullyBuffered).Select(decrypt)];
+        }
+        catch (AggregateException exception) when (exception.Flatten().InnerExceptions is var all && all.All(IsStorageProblem))
+        {
+            ExceptionDispatchInfo.Throw(all[0]); // as it would have been without the other threads
+            throw;
+        }
+    }
+
+    private static bool IsStorageProblem(Exception exception) =>
+        exception is SqliteException or IOException or UnauthorizedAccessException or CryptographicException;
 
     private void PruneNow()
     {
-        _pruned = _time.GetUtcNow();
         var settings = _settings();
+        if (settings.IsBroken)
+        {
+            return; // it may ask to keep more
+        }
+
+        _pruned = _time.GetUtcNow();
         var removed = Write(_ =>
         {
             var count = Execute("DELETE FROM event WHERE at < $before;", ("$before", _pruned.AddDays(-settings.KeepDays).ToUnixTimeMilliseconds()));
@@ -375,20 +429,34 @@ public sealed class HistoryStore : IDisposable
         if (removed > 0)
         {
             _log($"History: {removed} old entries removed.");
-            Reclaim();
+            Reclaim(TimeSpan.Zero);
         }
     }
 
     private int DropUnusedRevisions() => Execute("DELETE FROM revision WHERE NOT EXISTS (SELECT 1 FROM event WHERE event.revision_id = revision.id);");
 
-    private long UsedBytes() =>
-        Scalar("SELECT (SELECT COALESCE(SUM(LENGTH(payload)), 0) FROM revision) + (SELECT COALESCE(SUM(LENGTH(details)), 0) FROM event);");
+    /// <summary>What the file takes, indexes and all, without pages that were freed.</summary>
+    private long UsedBytes() => (Scalar("PRAGMA page_count;") - Scalar("PRAGMA freelist_count;")) * Scalar("PRAGMA page_size;");
 
-    /// <summary>Gives freed pages back, and empties the write-ahead log, which still holds what was deleted.</summary>
-    private void Reclaim()
+    /// <summary>
+    /// Gives freed pages back, and empties the write-ahead log, which still holds what was deleted. False when another
+    /// engine kept that from happening by reading all the while.
+    /// </summary>
+    private bool Reclaim(TimeSpan within)
     {
         Execute("PRAGMA incremental_vacuum;");
-        Execute("PRAGMA wal_checkpoint(TRUNCATE);");
+        var waited = Stopwatch.StartNew();
+        while (Scalar("PRAGMA wal_checkpoint(TRUNCATE);") != 0) // the first column: whether it was blocked
+        {
+            if (waited.Elapsed >= within)
+            {
+                return false;
+            }
+
+            Thread.Sleep(50);
+        }
+
+        return true;
     }
 
     // ───────────────────────────── file, key and errors ─────────────────────────────
@@ -402,6 +470,11 @@ public sealed class HistoryStore : IDisposable
                 try
                 {
                     Open();
+                    if (_time.GetUtcNow() - _pruned >= PruneInterval)
+                    {
+                        PruneNow();
+                    }
+
                     return work();
                 }
                 catch (NewerVersionException)
@@ -412,7 +485,7 @@ public sealed class HistoryStore : IDisposable
                 {
                     SetAside(exception is CryptographicException ? "its key cannot be unlocked" : "it is damaged");
                 }
-                catch (Exception exception) when (exception is SqliteException or IOException or UnauthorizedAccessException or CryptographicException)
+                catch (Exception exception) when (IsStorageProblem(exception))
                 {
                     var code = exception is SqliteException sqlite ? " " + sqlite.SqliteErrorCode.ToString(CultureInfo.InvariantCulture) : string.Empty;
                     _log($"History: {operation} failed ({exception.GetType().Name}{code}).");

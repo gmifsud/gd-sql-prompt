@@ -11,6 +11,17 @@ public enum HistoryEventKind
     Edited = 3,
 }
 
+public enum HistoryOutcome
+{
+    Kept,
+
+    /// <summary>On purpose: excluded, empty, too large, or history is off. Trying again would not help.</summary>
+    Refused,
+
+    /// <summary>The file could not be written just now, such as while another engine holds it. Trying again may help.</summary>
+    Failed,
+}
+
 /// <param name="Kind">What happened.</param>
 /// <param name="WindowId">Identifies the window for as long as it is open.</param>
 /// <param name="WindowName">Its title or file name.</param>

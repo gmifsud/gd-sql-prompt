@@ -87,6 +87,18 @@ public sealed class HistorySettingsTests : IDisposable
     }
 
     [Fact]
+    public void APathThatExistsButCannotBeRead_IsNotTakenForAMissingFile()
+    {
+        Directory.CreateDirectory(_path); // File.Exists says no, as it does without access
+
+        Assert.NotNull(Settings().Current.OffReason);
+
+        Directory.Delete(_path);
+        _clock.Now += TimeSpan.FromMinutes(1);
+        Assert.Null(Settings().Current.OffReason);
+    }
+
+    [Fact]
     public void AFileLockedForAMoment_IsReadAgain()
     {
         Write("""{ "keepDays": 7 }""");
