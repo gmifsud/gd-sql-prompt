@@ -4,8 +4,7 @@ using SqlCompanion.Engine.Syntax;
 namespace SqlCompanion.Engine.Analysis;
 
 /// <summary>
-/// ANA-001 seed: reports lexical diagnostics. Parser diagnostics and the configurable rule
-/// framework (ANA-005, ANA-007) are added in Phase 1.
+/// ANA-001 seed: reports lexical diagnostics. Always on: rule configuration (ANA-007) does not apply to them.
 /// </summary>
 public sealed class SyntaxDiagnosticService : IDiagnosticService
 {

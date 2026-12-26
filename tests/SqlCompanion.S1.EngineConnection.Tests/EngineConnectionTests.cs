@@ -34,6 +34,7 @@ public sealed class EngineConnectionTests : IDisposable
         info.Environment["SQLCOMPANION_CATALOGUE_STORE"] = "off"; // tests never write to the user's profile
         info.Environment["SQLCOMPANION_USAGE_HISTORY"] = Path.Combine(_profile, "usage.json");
         info.Environment["SQLCOMPANION_RANKING"] = Path.Combine(_profile, "ranking.json");
+        info.Environment["SQLCOMPANION_RULES"] = Path.Combine(_profile, "rules.json");
         return info;
     }
 
@@ -59,6 +60,16 @@ public sealed class EngineConnectionTests : IDisposable
         Assert.Equal(1, published.Tag);
         var diagnostic = Assert.Single(published.Diagnostics);
         Assert.Equal(("SQLC0001", 0, 7, 0, 12), (diagnostic.Code, diagnostic.StartLine, diagnostic.StartCharacter, diagnostic.EndLine, diagnostic.EndCharacter));
+    }
+
+    [Fact]
+    public void QueryRiskRules_ReachTheHost_WithTheSeverityFromTheRulesFile()
+    {
+        File.WriteAllText(Path.Combine(_profile, "rules.json"), """{ "rules": { "SQLC0302": "information" } }""");
+        _text = "DELETE FROM dbo.Orders;\nUPDATE dbo.Orders SET Status = 1;";
+        _engine.Open(Uri, Capture);
+
+        Assert.Equal([("SQLC0301", 2), ("SQLC0302", 3)], Next().Diagnostics.Select(d => (d.Code, d.Severity)));
     }
 
     [Fact]

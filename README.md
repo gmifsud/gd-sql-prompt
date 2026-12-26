@@ -76,6 +76,8 @@ dotnet run --project src/SqlCompanion.Cli -- lex tests/Corpus/lexical/literals.s
 dotnet run --project src/SqlCompanion.Cli -- analyze tests/Corpus/incomplete/*.sql
 dotnet run --project src/SqlCompanion.Cli -- analyze "D:\scripts\**\*.sql"
 dotnet run --project src/SqlCompanion.Cli -- analyze D:\scripts
+# Rule severities come from the nearest sqlcompanion.json above each script, or one file for all (docs/query-risk.md)
+dotnet run --project src/SqlCompanion.Cli -- analyze --config rules.json D:\scripts
 
 # Format: print to stdout, or check / rewrite in place (encoding and BOM preserved)
 dotnet run --project src/SqlCompanion.Cli -- format query.sql
@@ -96,6 +98,6 @@ dotnet run -c Release --project spikes/S2.ParserRecovery -- D:\my-scripts artifa
 dotnet run -c Release --project spikes/S3.Metadata -- --server "(local)\SQL2025" --trust-server-certificate --all
 ```
 
-`sqlwc` exit codes: `0` success · `1` SQL errors reported (`analyze`) or files need formatting (`format --check`) · `2` invalid input (a path or pattern matched no file, or a file could not be read) · `3` the formatter's safety check left a file unchanged (a formatter bug; please report it).
+`sqlwc` exit codes: `0` success · `1` SQL errors reported (`analyze`) or files need formatting (`format --check`) · `2` invalid input (a path or pattern matched no file, a file could not be read, or a rule configuration has a mistake in it) · `3` the formatter's safety check left a file unchanged (a formatter bug; please report it).
 
 The language server (`sqlwc-lsp`) speaks LSP over stdio and can be attached to any LSP client.

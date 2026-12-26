@@ -12,7 +12,8 @@ otherwise says nothing.
 | `SQLC0203` | Warning | `Invalid column name 'X': no table in scope has it.` A bare name in a column clause (select list, `WHERE`, `ON`, `GROUP BY`, `HAVING`, `ORDER BY`, `UPDATE … SET`) that no visible source has | Every source visible there, including correlated outer blocks, has an exactly known column set |
 | `SQLC0202` | Warning | `Invalid column name 'X': 'c' has no such column.` `alias.column` where the source behind `alias` has an exactly known column set without `X` | A complete catalogue, or a source declared in the document |
 
-Ids follow the existing ranges: `SQLC00xx` lexical, `SQLC01xx` parser, `SQLC02xx` resolution. Both rules run on
+Ids follow the existing ranges: `SQLC00xx` lexical, `SQLC01xx` parser, `SQLC02xx` resolution, `SQLC03xx`
+[query risk](query-risk.md). Severities are [configurable](query-risk.md#configuration). Both rules run on
 the shared syntax tree, so they add no parse of their own. Name comparison is case-insensitive, which is lenient
 under a case-sensitive collation.
 
@@ -95,4 +96,4 @@ can overwrite newer results.
 
 - `INSERT` column lists and `MERGE` clauses for `SQLC0203`; `APPLY` bodies once the binder gives them their preceding sources.
 - `EXEC` procedure names and scalar function names.
-- A configurable severity and suppressions (ANA-007, ANA-008).
+- Suppressions (ANA-008).

@@ -46,11 +46,16 @@ var analyzeFiles = new Argument<string[]>("paths")
     Description = "Files, directories (searched recursively for *.sql) or glob patterns such as D:\\scripts\\*.sql or src/**/*.sql.",
     Arity = ArgumentArity.OneOrMore,
 };
+var analyzeConfig = new Option<string>("--config")
+{
+    Description = $"Rule configuration file for every input. Default: the nearest {RuleConfiguration.ProjectFileName} at or above each file.",
+};
 var analyzeCommand = new Command(
     "analyze",
-    "Report diagnostics in MSBuild canonical format. Exit code 1 if any error is found, 2 if an input matches no file.")
+    "Report diagnostics in MSBuild canonical format. Exit code 1 if any error is found, 2 if an input matches no file or a rule configuration is invalid.")
 {
     analyzeFiles,
+    analyzeConfig,
 };
 analyzeCommand.SetAction(async (parseResult, cancellationToken) =>
 {
@@ -65,7 +70,9 @@ analyzeCommand.SetAction(async (parseResult, cancellationToken) =>
         return ExitInputError;
     }
 
-    var service = new SyntaxDiagnosticService();
+    // Only files that travel with the scripts count here: a personal rules.json would make a build depend on who runs it.
+    var service = new CompositeDiagnosticService(new SyntaxDiagnosticService(), new QueryRiskDiagnosticService());
+    var configurations = new RuleConfigurationFiles(parseResult.GetValue(analyzeConfig));
     var hasErrors = false;
 
     foreach (var file in inputs.Files)
@@ -75,14 +82,25 @@ analyzeCommand.SetAction(async (parseResult, cancellationToken) =>
             return ExitInputError;
         }
 
+        if (!configurations.TryGetFor(file, out var configuration, out var problem))
+        {
+            await Console.Error.WriteLineAsync($"sqlwc: {problem}").ConfigureAwait(false);
+            return ExitInputError;
+        }
+
         var snapshot = new DocumentSnapshot(new Uri(file).AbsoluteUri, 0, text);
-        var diagnostics = await service.GetDiagnosticsAsync(snapshot, cancellationToken).ConfigureAwait(false);
+        var diagnostics = configuration.Apply(await service.GetDiagnosticsAsync(snapshot, cancellationToken).ConfigureAwait(false));
         var lines = new LineMap(text);
 
         foreach (var d in diagnostics)
         {
             var p = lines.GetPosition(d.Span.Start);
-            var severity = d.Severity == DiagnosticSeverity.Error ? "error" : "warning";
+            var severity = d.Severity switch
+            {
+                DiagnosticSeverity.Error => "error",
+                DiagnosticSeverity.Warning => "warning",
+                _ => "info", // MSBuild's canonical format has no lower category, so a build log shows these as plain text
+            };
             Console.WriteLine($"{file}({p.Line + 1},{p.Character + 1}): {severity} {d.Id}: {d.Message}");
             hasErrors |= d.Severity == DiagnosticSeverity.Error;
         }

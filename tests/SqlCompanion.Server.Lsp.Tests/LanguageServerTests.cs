@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Threading.Channels;
 using Nerdbank.Streams;
+using SqlCompanion.Engine.Analysis;
 using StreamJsonRpc;
 
 namespace SqlCompanion.Server.Lsp.Tests;
@@ -18,11 +19,12 @@ public sealed class LanguageServerTests : IAsyncDisposable
     private readonly JsonRpc _serverRpc;
     private readonly LanguageServer _server;
     private readonly DiagnosticsSink _sink = new();
+    private readonly string _ruleFile = Path.Combine(Directory.CreateTempSubdirectory("sqlc-lsp-").FullName, "rules.json");
 
     public LanguageServerTests()
     {
         var (clientStream, serverStream) = FullDuplexStream.CreatePair();
-        (_serverRpc, _server) = LanguageServerHost.Start(serverStream, serverStream);
+        (_serverRpc, _server) = LanguageServerHost.Start(serverStream, serverStream, rules: new RuleSettings(_ruleFile));
 
         _client = new JsonRpc(new HeaderDelimitedMessageHandler(clientStream, clientStream, LanguageServerHost.CreateFormatter()));
         _client.AddLocalRpcTarget(_sink);
@@ -63,6 +65,17 @@ public sealed class LanguageServerTests : IAsyncDisposable
         var second = await _sink.NextAsync(Ct);
         Assert.Equal(2, second.Version);
         Assert.Empty(second.Diagnostics);
+    }
+
+    [Fact]
+    public async Task QueryRiskDiagnostics_HaveTheConfiguredSeverity()
+    {
+        await File.WriteAllTextAsync(_ruleFile, """{ "rules": { "SQLC0301": "error", "SQLC0303": "off" } }""", Ct);
+        await InitializeAsync();
+
+        await OpenAsync("IF @a = NULL DELETE FROM dbo.Orders;\nUPDATE dbo.Orders SET Status = 1;", version: 1);
+        var published = await _sink.NextAsync(Ct);
+        Assert.Equal([("SQLC0301", 1), ("SQLC0302", 2)], published.Diagnostics.Select(d => (d.Code, d.Severity)));
     }
 
     [Fact]
@@ -190,6 +203,7 @@ public sealed class LanguageServerTests : IAsyncDisposable
     {
         _client.Dispose();
         _serverRpc.Dispose();
+        Directory.Delete(Path.GetDirectoryName(_ruleFile)!, recursive: true);
         return ValueTask.CompletedTask;
     }
 
