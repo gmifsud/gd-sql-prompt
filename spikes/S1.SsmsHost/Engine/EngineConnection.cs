@@ -353,7 +353,7 @@ public sealed class PublishedDiagnostics
 /// </list>
 /// Compiles for .NET Framework 4.8 (inside SSMS) and modern .NET (tests).
 /// </remarks>
-public sealed class EngineConnection : IDisposable
+public sealed partial class EngineConnection : IDisposable
 {
     private static readonly string[] RefactorKinds = ["refactor.rewrite"];
 
@@ -510,7 +510,15 @@ public sealed class EngineConnection : IDisposable
             document.Debounce?.Dispose();
         }
 
-        _ = Task.Run(() => SendAsync(rpc => rpc.NotifyWithParameterObjectAsync("textDocument/didClose", new { textDocument = new { uri } })));
+        _ = Task.Run(async () =>
+        {
+            if (document.Dirty)
+            {
+                await SendTextAsync(document, document.Capture()).ConfigureAwait(false); // SQL history keeps the last edit too
+            }
+
+            await SendAsync(rpc => rpc.NotifyWithParameterObjectAsync("textDocument/didClose", new { textDocument = new { uri } })).ConfigureAwait(false);
+        });
     }
 
     public void Dispose()
@@ -864,13 +872,17 @@ public sealed class EngineConnection : IDisposable
         }
 
         document.Dirty = false;
-        var text = exactText ?? document.Capture();
+        await SendTextAsync(document, exactText ?? document.Capture()).ConfigureAwait(false);
+    }
+
+    private Task SendTextAsync(OpenDocument document, DocumentText text)
+    {
         var version = document.Record(text.Tag);
-        await SendAsync(rpc => rpc.NotifyWithParameterObjectAsync("textDocument/didChange", new
+        return SendAsync(rpc => rpc.NotifyWithParameterObjectAsync("textDocument/didChange", new
         {
             textDocument = new { uri = document.Uri, version },
             contentChanges = new[] { new { text = text.Text } },
-        })).ConfigureAwait(false);
+        }));
     }
 
     /// <summary>Sends once the engine is initialised; drops the message if the connection is down (resync covers it).</summary>

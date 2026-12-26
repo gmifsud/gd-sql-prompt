@@ -32,6 +32,7 @@ public sealed class SsmsHostPackage : AsyncPackage
     private const int FormatSqlCommandId = 0x0102;
     private const int ExpandWildcardsCommandId = 0x0103;
     private const int PickColumnsCommandId = 0x0104;
+    private const int HistoryCommandId = 0x0105;
 
     private string _hostDescription = "(not captured)";
     private CompletionModeController? _modeController;
@@ -75,6 +76,7 @@ public sealed class SsmsHostPackage : AsyncPackage
             commands.AddCommand(new MenuCommand(OnFormatSql, new CommandID(CommandSet, FormatSqlCommandId)));
             commands.AddCommand(new MenuCommand(OnExpandWildcards, new CommandID(CommandSet, ExpandWildcardsCommandId)));
             commands.AddCommand(new MenuCommand(OnPickColumns, new CommandID(CommandSet, PickColumnsCommandId)));
+            commands.AddCommand(new MenuCommand(OnHistory, new CommandID(CommandSet, HistoryCommandId)));
             SpikeLog.Info($"Commands registered: Tools > SQL Companion: S1 diagnostics / completion mode (current: {CompletionModeSettings.Mode}) / format SQL.");
         }
         else
@@ -261,6 +263,27 @@ public sealed class SsmsHostPackage : AsyncPackage
             if (!ok)
             {
                 VsShellUtilities.ShowMessageBox(this, message, "SQL Companion - pick columns", OLEMSGICON.OLEMSGICON_INFO, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
+            }
+        });
+    }
+
+    /// <summary>SQL history (HIS-002, HIS-004): find an earlier or closed query and open its text in a new query window.</summary>
+    private void OnHistory(object sender, EventArgs e)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        _ = JoinableTaskFactory.RunAsync(async () =>
+        {
+            var (ok, message) = await HistoryCommand.RunAsync(this, JoinableTaskFactory);
+            await JoinableTaskFactory.SwitchToMainThreadAsync();
+            SpikeLog.Info(message); // name-free
+            if (GetService(typeof(EnvDTE.DTE)) is EnvDTE.DTE dte)
+            {
+                dte.StatusBar.Text = message;
+            }
+
+            if (!ok)
+            {
+                VsShellUtilities.ShowMessageBox(this, message, "SQL Companion - SQL history", OLEMSGICON.OLEMSGICON_INFO, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
             }
         });
     }

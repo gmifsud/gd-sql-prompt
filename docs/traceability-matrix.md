@@ -21,6 +21,6 @@ Status values: `not-started` · `spike` · `in-progress` · `done` · `won't-do`
 | Snippets with fields | SQL Prompt docs (current) | SSMS, VS | standard | SNP-001–004 | All | [snippets](snippets.md) evidence | in-progress | 42 built-ins; custom snippets as JSON files (no manager UI yet); SSMS expansion via its own snippet engine, plain-insert fallback; no surround or context variables yet |
 | Find unused variables and parameters | SQL Prompt 8 docs | SSMS, VS | standard | ANA-004 | All | TBD | not-started | — |
 | Smart rename | SQL Prompt docs (current) | SSMS, VS | standard | REF-008 | Standalone, SSMS | Scenario D | not-started | Dynamic SQL references unresolvable |
-| SQL History | SQL Prompt docs (current) | SSMS only | standard | HIS-001–003 | Standalone, SSMS | TBD | not-started | — |
+| SQL History | SQL Prompt docs (current) | SSMS only | standard | HIS-001–004, HIS-007 | Standalone, SSMS | [SQL history](history.md) evidence | in-progress | SSMS: automatic versions, search, closed-tab recovery, encryption, limits and deletion; use in SSMS to be verified. Open: compare (HIS-003), exclusions (HIS-007) |
 | Tab colouring | SQL Prompt docs (current) | SSMS | standard | ENV-001, ENV-002 | Standalone, SSMS | TBD | not-started | — |
 | Text-to-SQL | SQL Prompt docs (current) | SSMS only | preview | AI-001 | TBD | Scenario E | not-started | — |

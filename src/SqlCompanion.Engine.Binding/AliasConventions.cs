@@ -135,7 +135,8 @@ public sealed class AliasSettings
 
 /// <summary>
 /// A per-user JSON settings file re-read when its time stamp changes, checked at most every <see cref="RefreshInterval"/>:
-/// missing means <c>defaults</c>; a broken file is logged by file name (never its contents) and the defaults are used.
+/// missing means <c>defaults</c>; a broken file is logged by file name (never its contents) and <c>broken</c>, or else
+/// the defaults, are used.
 /// </summary>
 internal sealed class WatchedSettingsFile<T>
 {
@@ -144,6 +145,7 @@ internal sealed class WatchedSettingsFile<T>
     private readonly string _path;
     private readonly string _area;
     private readonly T _defaults;
+    private readonly T? _broken;
     private readonly Func<Stream, T> _read;
     private readonly Action<string> _log;
     private readonly TimeProvider _time;
@@ -158,8 +160,10 @@ internal sealed class WatchedSettingsFile<T>
     /// <param name="read">Parses the file; throws <see cref="JsonException"/> when it is malformed.</param>
     /// <param name="log">Name-free messages.</param>
     /// <param name="time">Clock for the refresh interval.</param>
-    public WatchedSettingsFile(string path, string area, T defaults, Func<Stream, T> read, Action<string>? log, TimeProvider? time)
+    /// <param name="broken">The value while the file is broken, where the defaults would do what the user turned off.</param>
+    public WatchedSettingsFile(string path, string area, T defaults, Func<Stream, T> read, Action<string>? log, TimeProvider? time, T? broken = default)
     {
+        _broken = broken;
         _path = path;
         _area = area;
         _defaults = defaults;
@@ -206,8 +210,8 @@ internal sealed class WatchedSettingsFile<T>
         }
         catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
         {
-            _log($"{_area}: {name} could not be read ({exception.GetType().Name}); defaults used.");
-            return _defaults;
+            _log($"{_area}: {name} could not be read ({exception.GetType().Name}); {(_broken is null ? "defaults used" : "turned off until it is corrected")}.");
+            return _broken ?? _defaults;
         }
     }
 }

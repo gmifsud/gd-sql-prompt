@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- SQL history (HIS-001, HIS-002, HIS-004): capture policy and an encrypted SQLite store. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SqlCompanion.Engine.Binding\SqlCompanion.Engine.Binding.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="SqlCompanion.History.Tests" />
+  </ItemGroup>
+</Project>

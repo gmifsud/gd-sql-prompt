@@ -34,6 +34,33 @@ public sealed class LanguageServerTests : IAsyncDisposable
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task History_TurnedOff_SaysSo_AndDeletesNothing()
+    {
+        await InitializeAsync();
+        var found = await _client.InvokeWithParameterObjectAsync<LspHistoryResults>("sqlwc/history/search", new { query = "x" }, Ct);
+
+        Assert.Contains("turned off", found.Problem, StringComparison.Ordinal);
+        Assert.False(await _client.InvokeWithParameterObjectAsync<bool>("sqlwc/history/delete", new { all = true }, Ct));
+    }
+
+    [Fact]
+    public async Task DeleteHistory_NeedsExactlyOneTarget()
+    {
+        var directory = Path.GetDirectoryName(_ruleFile)!;
+        using var history = new History.HistoryRecorder(new History.HistoryStore(Path.Combine(directory, "history.db")), () => History.HistoryOptions.Default);
+        using var server = LanguageServerHost.Start(Stream.Null, new MemoryStream(), history: history).Server;
+        history.Changed(Uri, "SELECT 1");
+        history.Closed(Uri);
+
+        Assert.False(await server.DeleteHistoryAsync(new HistoryDeleteParams(null, false), Ct)); // a client's mistake is not "everything"
+        Assert.False(await server.DeleteHistoryAsync(new HistoryDeleteParams(1, true), Ct));
+        Assert.Single((await server.SearchHistoryAsync(new HistorySearchParams(null, null), Ct)).Entries);
+        Assert.True(await server.DeleteHistoryAsync(new HistoryDeleteParams(null, true), Ct));
+        Assert.Empty((await server.SearchHistoryAsync(new HistorySearchParams(null, null), Ct)).Entries);
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+    }
+
+    [Fact]
     public async Task Initialize_AdvertisesPhase0Capabilities()
     {
         var result = await InitializeAsync();

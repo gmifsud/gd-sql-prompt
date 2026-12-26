@@ -69,7 +69,7 @@ Timing rules:
 
 Branch selected by ADR-0005: **3a (accepted 2026-11-03)**; 3b moves to Phase 4.
 
-- **3a SSMS adapter (SSMS 22+)** — thin VSIX + engine worker; HIS-001/002/004 and ENV-001/002 within SSMS.
+- **3a SSMS adapter (SSMS 22+)** — thin VSIX + engine worker; HIS-001/002/004 ([SQL history](history.md), delivered; verification in SSMS open) and ENV-001/002 within SSMS.
 - **3b Standalone** — APP-001–007, 009 · HIS-001, 002, 004–007 · ENV-001/002. SQLite (WAL) history encrypted at rest; recovery via periodic durable snapshots; session restore never executes SQL.
 
 **Exit gate:** two weeks of daily use as a primary SQL editor, with defects logged.

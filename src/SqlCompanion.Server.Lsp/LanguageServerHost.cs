@@ -4,6 +4,7 @@ using SqlCompanion.Engine.Analysis;
 using SqlCompanion.Engine.Binding;
 using SqlCompanion.Engine.Formatting;
 using SqlCompanion.Engine.Snippets;
+using SqlCompanion.History;
 using StreamJsonRpc;
 
 namespace SqlCompanion.Server.Lsp;
@@ -24,6 +25,7 @@ public static class LanguageServerHost
     /// <param name="aliases">Alias conventions (CMP-007); null for the defaults (tests).</param>
     /// <param name="usage">Local usage history for ranking (CMP-011); null ranks by relevance and label only.</param>
     /// <param name="rules">Rule severities (ANA-007), personal and per project; null for the defaults (tests).</param>
+    /// <param name="history">SQL history (HIS-001); null keeps none (tests).</param>
     public static (JsonRpc Rpc, LanguageServer Server) Start(
         Stream sending,
         Stream receiving,
@@ -33,7 +35,8 @@ public static class LanguageServerHost
         RelationshipLibrary? relationships = null,
         AliasSettings? aliases = null,
         UsageHistory? usage = null,
-        RuleSettings? rules = null)
+        RuleSettings? rules = null,
+        HistoryRecorder? history = null)
     {
         var connections = new DocumentConnections(catalogueProvider, message => Console.Error.WriteLine(message), catalogueStore);
         var diagnostics = new CompositeDiagnosticService(
@@ -48,7 +51,8 @@ public static class LanguageServerHost
             new SignatureHelpService(connections),
             new WildcardExpansionService(connections),
             new ColumnPickerService(connections),
-            usage);
+            usage,
+            history);
 
         var rpc = new JsonRpc(new HeaderDelimitedMessageHandler(sending, receiving, CreateFormatter()))
         {

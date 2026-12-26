@@ -127,6 +127,27 @@ public sealed record LspPickableColumn(string Source, string Name, string? Type,
 /// </summary>
 public sealed record LspColumnPick(IReadOnlyList<LspPickableColumn> Columns, LspRange Range, string? Problem);
 
+/// <summary><c>sqlwc/history/search</c>: the search box as typed; at most <c>Limit</c> tabs (200).</summary>
+public sealed record HistorySearchParams(string? Query, int? Limit);
+
+/// <summary>A tab, with its newest matching version. <c>SavedAt</c> is ISO 8601.</summary>
+public sealed record LspHistoryEntry(long TabId, long VersionId, string Title, string? Path, string? Server, string? Database, string SavedAt, bool IsClosed, int Versions, string Summary);
+
+/// <summary>Newest first. <c>Problem</c> says why there are none, when that is not simply "no match".</summary>
+public sealed record LspHistoryResults(IReadOnlyList<LspHistoryEntry> Entries, bool IsTruncated, bool IsRecording, string? Problem);
+
+public sealed record HistoryVersionsParams(long TabId);
+
+public sealed record LspHistoryVersion(long VersionId, string SavedAt, string? Server, string? Database);
+
+public sealed record HistoryTextParams(long VersionId);
+
+/// <summary><c>Text</c> is null when the version is gone.</summary>
+public sealed record LspHistoryText(string? Text);
+
+/// <summary>Exactly one of <c>TabId</c> and <c>All</c>.</summary>
+public sealed record HistoryDeleteParams(long? TabId, bool All);
+
 public sealed record LspDiagnostic(LspRange Range, int Severity, string Code, string Source, string Message);
 
 public sealed record PublishDiagnosticsParams(string Uri, int? Version, IReadOnlyList<LspDiagnostic> Diagnostics);

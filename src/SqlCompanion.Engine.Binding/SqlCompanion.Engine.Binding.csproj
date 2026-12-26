@@ -2,6 +2,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="SqlCompanion.Engine.Analysis" />
     <InternalsVisibleTo Include="SqlCompanion.Engine.Tests" />
+    <InternalsVisibleTo Include="SqlCompanion.History" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\SqlCompanion.Engine.Syntax\SqlCompanion.Engine.Syntax.csproj" />

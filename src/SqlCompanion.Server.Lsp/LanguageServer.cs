@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Text.Json;
 using SqlCompanion.Engine;
 using SqlCompanion.Engine.Binding;
+using SqlCompanion.History;
 using StreamJsonRpc;
 
 namespace SqlCompanion.Server.Lsp;
@@ -27,6 +28,7 @@ public sealed class LanguageServer : IDisposable
     private readonly IWildcardExpansionService? wildcards;
     private readonly IColumnPickerService? columns;
     private readonly UsageHistory? usage;
+    private readonly HistoryRecorder? history;
     private readonly DocumentStore _documents = new();
     private readonly ConcurrentDictionary<string, int> _analysisGeneration = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _publishing = new(1, 1);
@@ -34,8 +36,9 @@ public sealed class LanguageServer : IDisposable
     private bool _shutdownRequested;
 
     public LanguageServer(ICompletionService completion, IFormattingService formatting, IDiagnosticService diagnostics, DocumentConnections? connections = null, ISignatureHelpService? signatures = null, IWildcardExpansionService? wildcards = null,
-        IColumnPickerService? columns = null, UsageHistory? usage = null)
+        IColumnPickerService? columns = null, UsageHistory? usage = null, HistoryRecorder? history = null)
     {
+        this.history = history;
         this.usage = usage;
         this.signatures = signatures;
         this.columns = columns;
@@ -65,9 +68,14 @@ public sealed class LanguageServer : IDisposable
         ?? typeof(LanguageServer).Assembly.GetName().Version?.ToString()
         ?? "unknown";
 
-    [SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "JSON-RPC target methods are discovered as instance members.")]
     [JsonRpcMethod("initialize", UseSingleObjectParameterDeserialization = true)]
-    public object Initialize(JsonElement parameters) => new
+    public object Initialize(JsonElement parameters)
+    {
+        history?.SetHost(parameters.TryGetProperty("processId", out var id) && id.ValueKind == JsonValueKind.Number ? id.GetInt32() : null);
+        return Capabilities;
+    }
+
+    private static object Capabilities { get; } = new
     {
         capabilities = new
         {
@@ -123,6 +131,7 @@ public sealed class LanguageServer : IDisposable
         _documents.Remove(parameters.TextDocument.Uri);
         _analysisGeneration.TryRemove(parameters.TextDocument.Uri, out _);
         connections?.Remove(parameters.TextDocument.Uri);
+        history?.Closed(parameters.TextDocument.Uri);
         return PublishAsync(new PublishDiagnosticsParams(parameters.TextDocument.Uri, null, []), cancellationToken);
     }
 
@@ -142,6 +151,11 @@ public sealed class LanguageServer : IDisposable
                     AccessToken = parameters.AccessToken,
                     AccessTokenExpiry = parameters.AccessTokenExpiry,
                 });
+
+        if (parameters.Server is not null && parameters.Database is not null)
+        {
+            history?.Connected(parameters.TextDocument.Uri, parameters.Server, parameters.Database);
+        }
 
         // Another database (or none) changes what resolves; a catalogue already cached raises no Updated event.
         Reanalyse([parameters.TextDocument.Uri]);
@@ -188,6 +202,65 @@ public sealed class LanguageServer : IDisposable
             usage.Record(kind, label);
         }
     }
+
+    /// <summary>HIS-002: tabs whose text, file, server, database and date match; see <see cref="HistoryFilter"/> for the syntax.</summary>
+    [JsonRpcMethod("sqlwc/history/search", UseSingleObjectParameterDeserialization = true)]
+    public async Task<LspHistoryResults> SearchHistoryAsync(HistorySearchParams parameters, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        if (history is null)
+        {
+            return new LspHistoryResults([], false, false, "SQL history is turned off for this engine (SQLCOMPANION_HISTORY).");
+        }
+
+        var filter = HistoryFilter.Parse(parameters.Query, TimeProvider.System, out var problem);
+        if (problem is not null)
+        {
+            return new LspHistoryResults([], false, history.IsRecording, problem);
+        }
+
+        await history.SettleAsync().WaitAsync(cancellationToken).ConfigureAwait(false); // a window closed a moment ago is found
+        var results = await Task.Run(() => history.Store.Search(filter, Math.Clamp(parameters.Limit ?? 200, 1, 1000), cancellationToken), cancellationToken).ConfigureAwait(false);
+        return new LspHistoryResults(
+            [.. results.Entries.Select(e => new LspHistoryEntry(e.TabId, e.VersionId, e.Document.Title, e.Document.Path, e.Server, e.Database, Timestamp(e.SavedAt), e.IsClosed, e.Versions, e.Summary))],
+            results.IsTruncated,
+            history.IsRecording,
+            results.Problem);
+    }
+
+    /// <summary>HIS-001: a tab's versions, newest first.</summary>
+    [JsonRpcMethod("sqlwc/history/versions", UseSingleObjectParameterDeserialization = true)]
+    public async Task<IReadOnlyList<LspHistoryVersion>> HistoryVersionsAsync(HistoryVersionsParams parameters, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return history is null
+            ? []
+            : await Task.Run(() => (LspHistoryVersion[])[.. history.Store.GetVersions(parameters.TabId).Select(v => new LspHistoryVersion(v.VersionId, Timestamp(v.SavedAt), v.Server, v.Database))], cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>HIS-004: a version's complete text.</summary>
+    [JsonRpcMethod("sqlwc/history/text", UseSingleObjectParameterDeserialization = true)]
+    public async Task<LspHistoryText> HistoryTextAsync(HistoryTextParams parameters, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return new LspHistoryText(history is null ? null : await Task.Run(() => history.Store.GetText(parameters.VersionId), cancellationToken).ConfigureAwait(false));
+    }
+
+    /// <summary>HIS-007: deletes one tab, or everything when <c>all</c> says so; true when done.</summary>
+    [JsonRpcMethod("sqlwc/history/delete", UseSingleObjectParameterDeserialization = true)]
+    public async Task<bool> DeleteHistoryAsync(HistoryDeleteParams parameters, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        if (history is null || (parameters.TabId is null) != parameters.All)
+        {
+            return false; // neither, or both: never guess at "everything"
+        }
+
+        await history.SettleAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
+        return await Task.Run(() => history.Store.Delete(parameters.TabId), CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private static string Timestamp(DateTimeOffset time) => time.ToString("O", CultureInfo.InvariantCulture);
 
     /// <summary>CMP-005: the signature of the call around the caret; null outside a known call.</summary>
     [JsonRpcMethod("textDocument/signatureHelp", UseSingleObjectParameterDeserialization = true)]
@@ -301,8 +374,16 @@ public sealed class LanguageServer : IDisposable
         return [.. edits.Select(e => new LspTextEdit(ToLspRange(lines, e.Span), e.NewText))];
     }
 
-    private Task UpdateAndPublishAsync(DocumentSnapshot snapshot, CancellationToken cancellationToken) =>
-        _documents.TryUpdate(snapshot) ? AnalyseAndPublishAsync(snapshot, cancellationToken) : Task.CompletedTask;
+    private Task UpdateAndPublishAsync(DocumentSnapshot snapshot, CancellationToken cancellationToken)
+    {
+        if (!_documents.TryUpdate(snapshot))
+        {
+            return Task.CompletedTask;
+        }
+
+        history?.Changed(snapshot.Uri, snapshot.Text);
+        return AnalyseAndPublishAsync(snapshot, cancellationToken);
+    }
 
     /// <summary>
     /// Computes and publishes diagnostics for <paramref name="snapshot"/>. Edits and catalogue changes both trigger

@@ -34,6 +34,8 @@ public sealed class EngineConnectionTests : IDisposable
         info.Environment["SQLCOMPANION_CATALOGUE_STORE"] = "off"; // tests never write to the user's profile
         info.Environment["SQLCOMPANION_USAGE_HISTORY"] = Path.Combine(_profile, "usage.json");
         info.Environment["SQLCOMPANION_RANKING"] = Path.Combine(_profile, "ranking.json");
+        info.Environment["SQLCOMPANION_HISTORY"] = Path.Combine(_profile, "history.db");
+        info.Environment["SQLCOMPANION_HISTORY_SETTINGS"] = Path.Combine(_profile, "history.json");
         info.Environment["SQLCOMPANION_RULES"] = Path.Combine(_profile, "rules.json");
         return info;
     }
@@ -261,6 +263,37 @@ public sealed class EngineConnectionTests : IDisposable
         Assert.Equal("x.", Text.Substring(pick.Start, pick.Length));
         Assert.Empty(none.Columns);
         Assert.Equal("columns do not go here", none.Problem);
+    }
+
+    [Fact]
+    public async Task History_FindsAWindowClosedRightAfterAnEdit_AndGivesBackItsText()
+    {
+        _text = "SELECT 1;";
+        _engine.Open(Uri, Capture);
+        _engine.SetConnection(Uri, new Spikes.S1.Engine.EngineQueryConnection("history-test.invalid", "Shop", "other", false, false));
+        Next();
+        _text = "SELECT 'edited last';\r\n";
+        _engine.Change(Uri);
+        _engine.Close(Uri); // before the edit's debounce: the close must carry it
+
+        var ct = TestContext.Current.CancellationToken;
+        EngineHistoryResults found;
+        var waited = Stopwatch.StartNew();
+        do
+        {
+            found = await _engine.SearchHistoryAsync("\"edited last\" server:history db:shop", ct);
+        }
+        while (found.Entries.Count == 0 && waited.Elapsed < Timeout && !ct.WaitHandle.WaitOne(50));
+
+        var entry = Assert.Single(found.Entries);
+        Assert.Equal((null, true, true, "SELECT 'edited last';"), (found.Problem, found.IsRecording, entry.IsClosed, entry.Summary));
+        Assert.Equal(_text, await _engine.GetHistoryTextAsync(entry.VersionId, ct));
+        Assert.Contains(await _engine.GetHistoryVersionsAsync(entry.TabId, ct), v => v.VersionId == entry.VersionId);
+
+        Assert.Contains("is not a date", (await _engine.SearchHistoryAsync("after:soon", ct)).Problem, StringComparison.Ordinal);
+        Assert.True(await _engine.DeleteHistoryAsync(entry.TabId, ct));
+        Assert.Empty((await _engine.SearchHistoryAsync(string.Empty, ct)).Entries);
+        Assert.Null(await _engine.GetHistoryTextAsync(entry.VersionId, ct));
     }
 
     [Fact]

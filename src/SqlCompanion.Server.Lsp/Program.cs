@@ -1,6 +1,7 @@
 using SqlCompanion.Engine.Analysis;
 using SqlCompanion.Engine.Binding;
 using SqlCompanion.Engine.Snippets;
+using SqlCompanion.History;
 using SqlCompanion.Metadata.Sqlite;
 using SqlCompanion.Server.Lsp;
 
@@ -54,7 +55,21 @@ var rules = new RuleSettings(
     string.IsNullOrWhiteSpace(ruleFile) ? RuleSettings.DefaultPath : ruleFile,
     message => Console.Error.WriteLine(message));
 
-var (rpc, server) = LanguageServerHost.Start(stdout, stdin, catalogueStore: store, snippets: snippets, relationships: relationships, aliases: aliases, usage: usage, rules: rules);
+// SQL history (HIS-001): versions of every query window, encrypted, in %LOCALAPPDATA%\SqlCompanion\history.db (or the file the
+// variable names, or "off"), within the limits of %APPDATA%\SqlCompanion\history.json (or SQLCOMPANION_HISTORY_SETTINGS).
+var historySettingsFile = Environment.GetEnvironmentVariable("SQLCOMPANION_HISTORY_SETTINGS");
+var historySettings = new HistorySettings(
+    string.IsNullOrWhiteSpace(historySettingsFile) ? HistorySettings.DefaultPath : historySettingsFile,
+    message => Console.Error.WriteLine(message));
+var historySetting = Environment.GetEnvironmentVariable("SQLCOMPANION_HISTORY");
+using var history = string.Equals(historySetting, "off", StringComparison.OrdinalIgnoreCase)
+    ? null
+    : new HistoryRecorder(
+        new HistoryStore(string.IsNullOrWhiteSpace(historySetting) ? HistoryStore.DefaultPath : historySetting, message => Console.Error.WriteLine(message)),
+        () => historySettings.Current,
+        message => Console.Error.WriteLine(message));
+
+var (rpc, server) = LanguageServerHost.Start(stdout, stdin, catalogueStore: store, snippets: snippets, relationships: relationships, aliases: aliases, usage: usage, rules: rules, history: history);
 using var serverLifetime = server;
 
 var finished = await Task.WhenAny(server.ExitCode, rpc.Completion).ConfigureAwait(false);
