@@ -303,6 +303,24 @@ public sealed class EngineConnectionTests : IDisposable
         Assert.Contains(_log, l => l.Contains("resynchronised 1 document", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// The engine exits while its pipes stay open (a child process holds them), so the exit is noticed before the
+    /// connection closes. Closing the connection then reports the loss a second time, on the same thread.
+    /// </summary>
+    [Fact]
+    public void ExitNoticedBeforeTheConnectionCloses_IsHandledOnce_AndTheEngineRestarts()
+    {
+        var starts = 0;
+        using var engine = Create(() => Interlocked.Increment(ref starts) > 1 ? ServerStartInfo()
+            : OperatingSystem.IsWindows() ? new ProcessStartInfo("cmd.exe", "/c start /b ping -n 6 127.0.0.1")
+            : new ProcessStartInfo("/bin/sh", "-c \"sleep 5 & exit 1\""));
+        engine.EnsureStarted();
+
+        Assert.True(_ready.Wait(Timeout, TestContext.Current.CancellationToken), "engine did not restart: " + string.Join(" | ", _log));
+        Assert.Equal(1, engine.RestartCount);
+        Assert.Single(_log, l => l.StartsWith("Engine lost", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void EngineThatCannotStart_GivesUpAfterRepeatedFailures()
     {

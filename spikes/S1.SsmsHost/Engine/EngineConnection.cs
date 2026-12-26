@@ -691,23 +691,26 @@ public sealed class EngineConnection : IDisposable
                 return; // already handled for this generation, or shutting down
             }
 
+            // Claim the engine before closing it: disposing the connection raises Disconnected synchronously, which
+            // re-enters this method on this thread (the lock does not stop that) and must find nothing left to do.
+            var (process, rpc) = (_process, _rpc);
+            (_process, _rpc) = (null, null);
+
             _log($"Engine lost: {reason}.");
             _downtime = Stopwatch.StartNew();
             try
             {
-                _rpc?.Dispose();
-                if (_process is { HasExited: false })
+                rpc?.Dispose();
+                if (!process.HasExited)
                 {
-                    _process.Kill();
+                    process.Kill();
                 }
             }
             catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception)
             {
             }
 
-            _process.Dispose();
-            _process = null;
-            _rpc = null;
+            process.Dispose();
             ScheduleRestartLocked(generation);
         }
     }
