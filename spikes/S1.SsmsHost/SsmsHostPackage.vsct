@@ -41,6 +41,12 @@
           <ButtonText>SQL Companion: SQL history</ButtonText>
         </Strings>
       </Button>
+      <Button guid="guidSsmsHostCmdSet" id="EnvironmentCommand" priority="0x0106" type="Button">
+        <Parent guid="guidSHLMainMenu" id="IDG_VS_TOOLS_EXT_TOOLS" />
+        <Strings>
+          <ButtonText>SQL Companion: Set environment</ButtonText>
+        </Strings>
+      </Button>
     </Buttons>
   </Commands>
 
@@ -59,6 +65,7 @@
       <IDSymbol name="ExpandWildcardsCommand" value="0x0103" />
       <IDSymbol name="PickColumnsCommand" value="0x0104" />
       <IDSymbol name="HistoryCommand" value="0x0105" />
+      <IDSymbol name="EnvironmentCommand" value="0x0106" />
     </GuidSymbol>
     <!-- GUID_TextEditorFactory: the "Text Editor" scope in Tools > Options > Keyboard. -->
     <GuidSymbol name="guidTextEditor" value="{8B382828-6202-11D1-8870-0000F87579D2}" />

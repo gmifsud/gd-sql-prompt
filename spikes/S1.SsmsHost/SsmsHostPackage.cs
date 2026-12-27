@@ -33,6 +33,7 @@ public sealed class SsmsHostPackage : AsyncPackage
     private const int ExpandWildcardsCommandId = 0x0103;
     private const int PickColumnsCommandId = 0x0104;
     private const int HistoryCommandId = 0x0105;
+    private const int EnvironmentCommandId = 0x0106;
 
     private string _hostDescription = "(not captured)";
     private CompletionModeController? _modeController;
@@ -77,6 +78,7 @@ public sealed class SsmsHostPackage : AsyncPackage
             commands.AddCommand(new MenuCommand(OnExpandWildcards, new CommandID(CommandSet, ExpandWildcardsCommandId)));
             commands.AddCommand(new MenuCommand(OnPickColumns, new CommandID(CommandSet, PickColumnsCommandId)));
             commands.AddCommand(new MenuCommand(OnHistory, new CommandID(CommandSet, HistoryCommandId)));
+            commands.AddCommand(new MenuCommand(OnSetEnvironment, new CommandID(CommandSet, EnvironmentCommandId)));
             SpikeLog.Info($"Commands registered: Tools > SQL Companion: S1 diagnostics / completion mode (current: {CompletionModeSettings.Mode}) / format SQL.");
         }
         else
@@ -88,6 +90,7 @@ public sealed class SsmsHostPackage : AsyncPackage
         {
             _modeController = new CompletionModeController(this, dte, JoinableTaskFactory);
             ConnectionTracker.Initialize(dte, JoinableTaskFactory);
+            Environments.EnvironmentTracker.Start();
             if (CompletionModeSettings.Mode == CompletionMode.Replace)
             {
                 _modeController.ApplyToActiveWindow("package load"); // windows opened before the background load
@@ -288,6 +291,23 @@ public sealed class SsmsHostPackage : AsyncPackage
         });
     }
 
+    /// <summary>Set environment (ENV-001): label the active window's server or database.</summary>
+    private void OnSetEnvironment(object sender, EventArgs e)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        var (ok, message) = Environments.EnvironmentCommand.Run();
+        SpikeLog.Info(message); // name-free
+        if (GetService(typeof(EnvDTE.DTE)) is EnvDTE.DTE dte)
+        {
+            dte.StatusBar.Text = message;
+        }
+
+        if (!ok)
+        {
+            VsShellUtilities.ShowMessageBox(this, message, "SQL Companion - environment", OLEMSGICON.OLEMSGICON_INFO, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
+        }
+    }
+
     /// <summary>Expand wildcards (CMP-010): every <c>*</c> in the selection, or in the whole window; one undo step.</summary>
     private void OnExpandWildcards(object sender, EventArgs e)
     {
@@ -344,6 +364,7 @@ public sealed class SsmsHostPackage : AsyncPackage
             $"Commands and key bindings (step 4):{Environment.NewLine}{bindings}{Environment.NewLine}{Environment.NewLine}" +
             $"Schema catalogue (step 9): {(redact ? catalogueRedacted : catalogue)}{Environment.NewLine}{Environment.NewLine}" +
             $"Snippets: last expansion {SnippetExpander.LastOutcome ?? "none yet (type a shortcut such as ssf, then Tab)"}{Environment.NewLine}{Environment.NewLine}" +
+            $"Environment labels: {Environments.EnvironmentTracker.Status}{Environment.NewLine}{Environment.NewLine}" +
             $"Active connection (step 6):{Environment.NewLine}{ConnectionProbe.Describe(dte, redact)}{Environment.NewLine}{Environment.NewLine}" +
             $"Full log: {SpikeLog.FilePath}";
 

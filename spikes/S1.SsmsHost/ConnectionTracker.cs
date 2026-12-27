@@ -55,6 +55,7 @@ internal static class ConnectionTracker
     private static void RefreshActive()
     {
         ThreadHelper.ThrowIfNotOnUIThread();
+        Environments.EnvironmentTracker.Update();
         if (ActiveDocumentUri() is { } uri && EngineHost.IsCreated)
         {
             Send(uri);
@@ -127,7 +128,7 @@ internal static class ConnectionTracker
         return contract.GetProperty("UserId")?.GetValue(renewable) as string;
     }
 
-    private static string? ActiveDocumentUri()
+    internal static string? ActiveDocumentUri()
     {
         ThreadHelper.ThrowIfNotOnUIThread();
         try
@@ -147,14 +148,11 @@ internal static class ConnectionTracker
         ThreadHelper.ThrowIfNotOnUIThread();
         try
         {
-            if (_dte?.ActiveWindow?.Object?.GetType().Name != "SqlScriptEditorControl" || ServiceCacheType.Value is not { } serviceCache)
+            if (!IsQueryWindowActive() || ActiveConnectionInfo() is not { } info)
             {
                 return null;
             }
 
-            var factory = serviceCache.GetProperty("ScriptFactory", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
-            var active = Read(factory, "CurrentlyActiveWndConnectionInfo");
-            var info = Read(active, "UIConnectionInfo");
             var server = Read(info, "ServerName") as string;
             var options = Read(info, "AdvancedOptions") as NameValueCollection;
             var database = options?["DATABASE"];
@@ -191,6 +189,52 @@ internal static class ConnectionTracker
             return null;
         }
     }
+
+    /// <summary>
+    /// Server and database of the active query window, without its credentials; nulls while it is not connected or cannot be
+    /// read, or is connected to several servers at once (a server group). False when no query window is active.
+    /// </summary>
+    internal static bool TryReadActiveServer(out string? server, out string? database, out bool isSeveral)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        (server, database, isSeveral) = (null, null, false);
+        var isQueryWindow = false;
+        try
+        {
+            isQueryWindow = IsQueryWindowActive();
+            if (!isQueryWindow)
+            {
+                return false;
+            }
+
+            isSeveral = Read(ActiveConnection(), "IsMultipleConnection") is true;
+            if (isSeveral)
+            {
+                return true;
+            }
+
+            var info = ActiveConnectionInfo();
+            server = Read(info, "ServerName") as string is { Length: > 0 } name ? name : null;
+            database = server is null ? null : (Read(info, "AdvancedOptions") as NameValueCollection)?["DATABASE"] is { Length: > 0 } current ? current : null;
+            return true;
+        }
+        catch (Exception exception) when (exception is TargetInvocationException or InvalidCastException or ArgumentException or NotSupportedException or System.Runtime.InteropServices.COMException)
+        {
+            (server, database) = (null, null);
+            return isQueryWindow; // unknown now, whatever it was before
+        }
+    }
+
+    private static bool IsQueryWindowActive()
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        return _dte?.ActiveWindow?.Object?.GetType().Name == "SqlScriptEditorControl";
+    }
+
+    private static object? ActiveConnectionInfo() => Read(ActiveConnection(), "UIConnectionInfo");
+
+    private static object? ActiveConnection() =>
+        Read(ServiceCacheType.Value?.GetProperty("ScriptFactory", BindingFlags.Public | BindingFlags.Static)?.GetValue(null), "CurrentlyActiveWndConnectionInfo");
 
     /// <summary>
     /// Candidate members for the SQL login's password on <c>UIConnectionInfo</c>, public only (the S1 criterion); the
