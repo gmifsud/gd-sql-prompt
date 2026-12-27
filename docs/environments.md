@@ -45,7 +45,7 @@ A label that is out of date is worse than none, so:
 |---|---|
 | *Change Connection*, the database list, `USE` | The active window is read every second, because SSMS raises no event for these |
 | A window that is not active | What it had when last active; its connection cannot change meanwhile |
-| *Save As* | The label goes and comes back within a second under the new name; a file not named `.sql` has none |
+| *Save As* | The label goes and comes back within a second under the new name |
 | Disconnected, or the connection cannot be read | No label |
 | Connected to several servers (a server group) | Grey: `SEVERAL SERVERS`, if there are any rules |
 | A mistake in `environments.json` | Grey, in every query window seen so far: labels are off, with the line and reason. The whole file is off, since the faulty rule could be the one for production |

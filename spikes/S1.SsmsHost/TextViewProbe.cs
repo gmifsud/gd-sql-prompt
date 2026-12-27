@@ -16,6 +16,9 @@ namespace SqlCompanion.Spikes.S1;
 [TextViewRole(PredefinedTextViewRoles.Document)]
 internal sealed class TextViewProbe : IWpfTextViewCreationListener
 {
+    /// <summary>A query window was saved under another name: old path, new path.</summary>
+    public static event Action<string, string>? Renamed;
+
     [Import]
     internal ITextDocumentFactoryService DocumentFactory { get; set; } = null!;
 
@@ -54,7 +57,7 @@ internal sealed class TextViewProbe : IWpfTextViewCreationListener
 
             textView.Caret.PositionChanged += OnCaret;
             buffer.Changed += OnChanged;
-            var tracked = contentType.IsOfType("SQL") && TrackDocument(buffer, document?.FilePath);
+            var tracked = contentType.IsOfType("SQL") && TrackDocument(buffer, document);
             textView.Closed += (_, _) =>
             {
                 textView.Caret.PositionChanged -= OnCaret;
@@ -77,7 +80,7 @@ internal sealed class TextViewProbe : IWpfTextViewCreationListener
     /// S1 step 2: registers a query buffer with the out-of-process engine (once per buffer; split views share it).
     /// Edits are forwarded as debounced full-text updates; the snapshot travels as the tag so squiggles map back.
     /// </summary>
-    private static bool TrackDocument(ITextBuffer buffer, string? filePath)
+    private static bool TrackDocument(ITextBuffer buffer, ITextDocument? document)
     {
         var state = buffer.Properties.GetOrCreateSingletonProperty(() => new TrackedDocument());
         if (state.Views++ > 0)
@@ -85,10 +88,32 @@ internal sealed class TextViewProbe : IWpfTextViewCreationListener
             return true;
         }
 
-        var uri = filePath is { Length: > 0 } ? new Uri(filePath).AbsoluteUri : $"ssms:buffer/{Guid.NewGuid():N}";
+        var uri = document?.FilePath is { Length: > 0 } filePath ? new Uri(filePath).AbsoluteUri : $"ssms:buffer/{Guid.NewGuid():N}";
         buffer.Properties[EngineHost.DocumentUriKey] = uri;
-        state.OnChanged = (_, _) => EngineHost.Engine.Change(uri);
+        state.OnChanged = (_, _) =>
+        {
+            if (EngineHost.UriOf(buffer) is { } current)
+            {
+                EngineHost.Engine.Change(current);
+            }
+        };
         buffer.Changed += state.OnChanged;
+        if (document is not null)
+        {
+            var path = document.FilePath;
+            state.OnFileAction = (_, e) =>
+            {
+                if ((e.FileActionType & FileActionTypes.DocumentRenamed) != 0 && !string.Equals(e.FilePath, path, StringComparison.Ordinal))
+                {
+                    var before = path;
+                    path = e.FilePath;
+                    RenameDocument(buffer, before, path);
+                }
+            };
+            state.Document = document;
+            document.FileActionOccurred += state.OnFileAction;
+        }
+
         EngineHost.Engine.Open(uri, () =>
         {
             var snapshot = buffer.CurrentSnapshot;
@@ -98,11 +123,39 @@ internal sealed class TextViewProbe : IWpfTextViewCreationListener
         return true;
     }
 
+    /// <summary>
+    /// Save As: SSMS reports the window under its new name from now on, connection included, so everything that knows the
+    /// window by name must follow. The buffer has the new name before the engine does: its first results carry it.
+    /// </summary>
+    private static void RenameDocument(ITextBuffer buffer, string before, string after)
+    {
+        Renamed?.Invoke(before, after);
+        if (EngineHost.UriOf(buffer) is not { } old || !Uri.TryCreate(after, UriKind.Absolute, out var path) || path.AbsoluteUri == old)
+        {
+            return;
+        }
+
+        buffer.Properties[EngineHost.DocumentUriKey] = path.AbsoluteUri;
+        if (!EngineHost.Engine.Rename(old, path.AbsoluteUri))
+        {
+            buffer.Properties[EngineHost.DocumentUriKey] = old;
+            SpikeLog.Info("Engine: a renamed window keeps its old name; the new one is already open.");
+            return;
+        }
+
+        SpikeLog.Info($"Engine tracking {path.AbsoluteUri} (renamed).");
+    }
+
     private static void UntrackDocument(ITextBuffer buffer)
     {
         if (!buffer.Properties.TryGetProperty(typeof(TrackedDocument), out TrackedDocument state) || --state.Views > 0)
         {
             return;
+        }
+
+        if (state.Document is not null)
+        {
+            state.Document.FileActionOccurred -= state.OnFileAction;
         }
 
         if (EngineHost.UriOf(buffer) is { } uri)
@@ -121,6 +174,10 @@ internal sealed class TextViewProbe : IWpfTextViewCreationListener
         public int Views { get; set; }
 
         public EventHandler<TextContentChangedEventArgs>? OnChanged { get; set; }
+
+        public ITextDocument? Document { get; set; }
+
+        public EventHandler<TextDocumentFileActionEventArgs>? OnFileAction { get; set; }
     }
 
     private static IEnumerable<string> BaseTypeChain(IContentType contentType)

@@ -94,5 +94,6 @@ History is the only copy of some queries, so unlike the [schema catalogue](spike
 
 - Comparing versions and restoring one into its own window (HIS-003), restoring all windows after a restart (HIS-006),
   and excluding servers or files (rest of HIS-007).
-- *Save As* under a new name: the entry keeps the old name until the file is next opened.
+- *Save As* under a new name: the entry under the old name is closed there, and the next change starts one under the new
+  name. The two are not linked.
 - Which queries were run: recording follows the text, not execution.

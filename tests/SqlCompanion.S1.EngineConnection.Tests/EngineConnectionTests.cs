@@ -10,6 +10,7 @@ namespace SqlCompanion.S1.EngineConnection.Tests;
 public sealed class EngineConnectionTests : IDisposable
 {
     private const string Uri = "file:///C:/Users/test/AppData/Local/Temp/SQLQuery1.sql";
+    private const string Renamed = "file:///C:/Work/Report.sql";
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(20);
 
     private readonly BlockingCollection<PublishedDiagnostics> _published = [];
@@ -493,13 +494,93 @@ public sealed class EngineConnectionTests : IDisposable
         Assert.Equal(2, _log.Count(l => l.StartsWith("Connection for", StringComparison.Ordinal)));
     }
 
-    private async Task WaitForStatusAsync(string expectedPrefix)
+    [Fact]
+    public async Task Rename_MovesTheDocumentWithItsConnection_AndFollowsLaterChanges()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        _text = "SELECT 1";
+        _engine.Open(Uri, Capture);
+        Next();
+        _engine.SetConnection(Uri, new EngineQueryConnection("one", "Shop", "sql", true, true));
+        await WaitForStatusAsync("unsupported one/Shop");
+
+        _text = "SELECT 'typed just before";
+        _engine.Change(Uri); // still waiting for its debounce
+        Assert.True(_engine.Rename(Uri, Renamed));
+
+        var published = Next();
+        Assert.Equal((Renamed, "SQLC0001"), (published.Uri, Assert.Single(published.Diagnostics).Code));
+        await WaitForStatusAsync("unsupported one/Shop", Renamed); // came along
+        Assert.StartsWith("no-connection", await _engine.GetCatalogueStatusAsync(Uri, ct), StringComparison.Ordinal);
+
+        _engine.SetConnection(Renamed, new EngineQueryConnection("two", "Shop", "sql", true, true));
+        await WaitForStatusAsync("unsupported two/Shop", Renamed);
+        _text = "SELECT 2";
+        _engine.Change(Renamed);
+        Assert.Empty(Next().Diagnostics);
+
+        _text = "SELECT 'the original, opened again";
+        _engine.Open(Uri, Capture);
+        Assert.Equal(Uri, Next().Uri);
+    }
+
+    [Fact]
+    public async Task Rename_FilesTheLastEditUnderTheOldName_AndLaterOnesUnderTheNew()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        _text = "SELECT 1;";
+        _engine.Open(Uri, Capture);
+        Next();
+        _text = "SELECT 'before';";
+        _engine.Change(Uri);
+        Assert.True(_engine.Rename(Uri, Renamed));
+        Next();
+        _text = "SELECT 'after';";
+        _engine.Change(Renamed);
+        _engine.Close(Renamed);
+
+        Assert.Equal("SQLQuery1.sql", (await FindAsync("before")).Title);
+        Assert.Equal("Report.sql", (await FindAsync("after")).Title);
+
+        async Task<EngineHistoryEntry> FindAsync(string text)
+        {
+            var waited = Stopwatch.StartNew();
+            while (waited.Elapsed < Timeout)
+            {
+                if ((await _engine.SearchHistoryAsync(text, ct)).Entries is [var entry, ..])
+                {
+                    return entry;
+                }
+
+                await Task.Delay(50, ct);
+            }
+
+            throw new TimeoutException(text + " not found");
+        }
+    }
+
+    [Fact]
+    public void Rename_ToAnOpenDocument_OrOfAnUnknownOne_ChangesNothing()
+    {
+        _text = "SELECT 1";
+        _engine.Open(Uri, Capture);
+        Next();
+        _engine.Open(Renamed, Capture);
+        Next();
+
+        Assert.False(_engine.Rename(Uri, Renamed));
+        Assert.False(_engine.Rename("file:///C:/unknown.sql", "file:///C:/other.sql"));
+        _engine.Change(Uri);
+        Assert.Equal(Uri, Next().Uri);
+    }
+
+    private async Task WaitForStatusAsync(string expectedPrefix, string uri = Uri)
     {
         var deadline = Stopwatch.StartNew();
         string status;
         do
         {
-            status = await _engine.GetCatalogueStatusAsync(Uri, TestContext.Current.CancellationToken);
+            status = await _engine.GetCatalogueStatusAsync(uri, TestContext.Current.CancellationToken);
             if (status.StartsWith(expectedPrefix, StringComparison.Ordinal))
             {
                 return;

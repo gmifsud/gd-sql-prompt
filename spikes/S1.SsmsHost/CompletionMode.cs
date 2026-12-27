@@ -93,6 +93,13 @@ internal sealed class CompletionModeController
         _windowEvents.WindowActivated += OnWindowActivated;
         _documentEvents = dte.Events.DocumentEvents;
         _documentEvents.DocumentClosing += OnDocumentClosing;
+        TextViewProbe.Renamed += (before, after) =>
+        {
+            if (_disabledByUs.Remove(before))
+            {
+                _disabledByUs.Add(after); // the same window: still ours to restore
+            }
+        };
     }
 
     public string Status

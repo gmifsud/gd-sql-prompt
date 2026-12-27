@@ -510,15 +510,47 @@ public sealed partial class EngineConnection : IDisposable
             document.Debounce?.Dispose();
         }
 
-        _ = Task.Run(async () =>
+        _ = Task.Run(() => SendCloseAsync(document));
+    }
+
+    /// <summary>
+    /// The document has a new name (Save As). As the protocol has it, the old name is closed and the new one opened; the
+    /// connection goes along, because the window kept it.
+    /// </summary>
+    /// <returns>False, with nothing changed, if the old name is not open or the new one already is.</returns>
+    public bool Rename(string oldUri, string newUri)
+    {
+        OpenDocument? before;
+        OpenDocument after;
+        lock (_gate)
         {
-            if (document.Dirty)
+            if (_disposed || _documents.ContainsKey(newUri) || !_documents.TryGetValue(oldUri, out before))
             {
-                await SendTextAsync(document, document.Capture()).ConfigureAwait(false); // SQL history keeps the last edit too
+                return false;
             }
 
-            await SendAsync(rpc => rpc.NotifyWithParameterObjectAsync("textDocument/didClose", new { textDocument = new { uri } })).ConfigureAwait(false);
+            after = new OpenDocument(newUri, before.Capture) { Connection = before.Connection };
+            _documents.Remove(oldUri);
+            _documents[newUri] = after;
+            before.Debounce?.Dispose();
+        }
+
+        _ = Task.Run(async () =>
+        {
+            await SendCloseAsync(before).ConfigureAwait(false);
+            await SendOpenAsync(after).ConfigureAwait(false);
         });
+        return true;
+    }
+
+    private async Task SendCloseAsync(OpenDocument document)
+    {
+        if (document.Dirty)
+        {
+            await SendTextAsync(document, document.Capture()).ConfigureAwait(false); // SQL history keeps the last edit too
+        }
+
+        await SendAsync(rpc => rpc.NotifyWithParameterObjectAsync("textDocument/didClose", new { textDocument = new { uri = document.Uri } })).ConfigureAwait(false);
     }
 
     public void Dispose()

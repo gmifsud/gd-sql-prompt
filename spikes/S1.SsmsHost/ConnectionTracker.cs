@@ -133,8 +133,8 @@ internal static class ConnectionTracker
         ThreadHelper.ThrowIfNotOnUIThread();
         try
         {
-            var path = _dte?.ActiveDocument?.FullName;
-            return path is { Length: > 0 } && path.EndsWith(".sql", StringComparison.OrdinalIgnoreCase) ? new Uri(path).AbsoluteUri : null;
+            // Whatever its extension: a query window can be saved as any. Callers check that it is a query window.
+            return Uri.TryCreate(_dte?.ActiveDocument?.FullName, UriKind.Absolute, out var path) ? path.AbsoluteUri : null;
         }
         catch (ArgumentException)
         {
