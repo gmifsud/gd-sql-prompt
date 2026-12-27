@@ -615,7 +615,13 @@ public sealed partial class EngineConnection : IDisposable
             }
         };
         process.BeginErrorReadLine();
-        process.Exited += (_, _) => OnConnectionLost(generation, $"engine process exited (code {SafeExitCode(process)})");
+        process.Exited += (_, _) =>
+        {
+            // Raised holding the runtime's lock on the process. Taking _gate here would deadlock with a thread that holds
+            // _gate and reads HasExited, which takes that lock: hand over instead.
+            var reason = $"engine process exited (code {SafeExitCode(process)})";
+            _ = Task.Run(() => OnConnectionLost(generation, reason));
+        };
 
         var rpc = new JsonRpc(new HeaderDelimitedMessageHandler(process.StandardInput.BaseStream, process.StandardOutput.BaseStream, new JsonMessageFormatter()));
         rpc.AddLocalRpcTarget(new ClientTarget(this));

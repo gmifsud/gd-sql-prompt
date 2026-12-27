@@ -354,6 +354,36 @@ public sealed class EngineConnectionTests : IDisposable
         Assert.Single(_log, l => l.StartsWith("Engine lost", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// The connection closes first and the process exits while that is being handled: the runtime then raises Exited
+    /// holding its lock on the process, which the handling needs to ask whether the process is still there.
+    /// </summary>
+    [Fact]
+    public void ExitWhileTheClosedConnectionIsHandled_DoesNotDeadlock()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "needs a process that closes its output and lives on");
+        var starts = 0;
+        var engine = new Spikes.S1.Engine.EngineConnection(
+            () => Interlocked.Increment(ref starts) > 1 ? ServerStartInfo() : new ProcessStartInfo("/bin/sh", "-c \"exec >&-; sleep 0.3\""),
+            line =>
+            {
+                _log.Enqueue(line);
+                if (line.StartsWith("Engine lost: connection lost", StringComparison.Ordinal) && Volatile.Read(ref starts) == 1)
+                {
+                    Thread.Sleep(1500); // logged under the connection's lock: the exit arrives now
+                }
+            },
+            TimeSpan.FromMilliseconds(50));
+        engine.Ready += _ => _ready.Release();
+        engine.EnsureStarted();
+
+        // Not disposed on failure: that would wait for the same lock.
+        Assert.True(_ready.Wait(Timeout, TestContext.Current.CancellationToken), "engine did not restart: " + string.Join(" | ", _log));
+        Assert.Contains(_log, l => l.StartsWith("Engine lost: connection lost", StringComparison.Ordinal));
+        Assert.Equal(1, engine.RestartCount);
+        engine.Dispose();
+    }
+
     [Fact]
     public void EngineThatCannotStart_GivesUpAfterRepeatedFailures()
     {
