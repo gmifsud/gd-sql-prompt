@@ -47,6 +47,7 @@ public sealed class ScopeBinder
     private readonly Dictionary<SyntaxNode, IReadOnlyList<BoundColumn>?> _queryColumns = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<SyntaxNode> _binding = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<SourceBinding, IReadOnlyList<BoundColumn>?> _sourceColumns = [];
+    private readonly Dictionary<SourceBinding, (DbObject, bool)?> _sourceObjects = [];
     private readonly bool _exact;
     private readonly Func<string, CatalogueSnapshot?>? _otherDatabase;
     private List<(string Name, int Position, Func<IReadOnlyList<BoundColumn>?> Columns)>? _tempTables;
@@ -114,6 +115,34 @@ public sealed class ScopeBinder
         }
 
         return columns;
+    }
+
+    /// <summary>
+    /// The catalogue object behind a source and whether an alias hides its name; null for a CTE, derived table, table
+    /// variable or temp table.
+    /// </summary>
+    internal (DbObject Object, bool IsAliased)? CatalogueObjectOf(SourceBinding source)
+    {
+        if (!_sourceObjects.TryGetValue(source, out var found))
+        {
+            found = Find();
+            _sourceObjects[source] = found;
+        }
+
+        return found;
+
+        (DbObject, bool)? Find()
+        {
+            if (_catalogue is null || SchemaCompletionService.Lookup(_catalogue, source.Descriptor) is not { } item
+                || (!source.Descriptor.Contains('.', StringComparison.Ordinal)
+                    && VisibleCtes(source.Span.Start).Any(c => NameMatches(CteName(c), source.Descriptor["name:".Length..]))))
+            {
+                return null;
+            }
+
+            var node = PathTo(source.Span.Start).FindLast(n => n.Kind == SyntaxKind.NamedTableSource);
+            return (item, node?.ChildNodes().Any(n => n.Kind == SyntaxKind.Alias) ?? true);
+        }
     }
 
     private IReadOnlyList<BoundColumn>? BindSource(SourceBinding source)

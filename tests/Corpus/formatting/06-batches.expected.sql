@@ -1,4 +1,4 @@
 SELECT 1
-go
+GO
 SELECT 2
 GO 5

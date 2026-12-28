@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Nerdbank.Streams;
 using SqlCompanion.Engine.Binding;
+using SqlCompanion.Engine.Formatting;
 using SqlCompanion.Engine.Metadata;
 using StreamJsonRpc;
 
@@ -18,11 +19,12 @@ public sealed class CatalogueTests : IAsyncDisposable
     private readonly FakeProvider _provider = new();
     private readonly PublishedDiagnostics _published = new();
     private readonly UsageHistory _usage = new(null);
+    private readonly string _formatFile = Path.Combine(Path.GetTempPath(), "sqlc-format-" + Guid.NewGuid().ToString("N") + ".json");
 
     public CatalogueTests()
     {
         var (clientStream, serverStream) = FullDuplexStream.CreatePair();
-        (_serverRpc, _) = LanguageServerHost.Start(serverStream, serverStream, _provider, usage: _usage);
+        (_serverRpc, _) = LanguageServerHost.Start(serverStream, serverStream, _provider, usage: _usage, format: new FormatSettings(_formatFile));
         _client = new JsonRpc(new HeaderDelimitedMessageHandler(clientStream, clientStream, LanguageServerHost.CreateFormatter()));
         _client.AddLocalRpcTarget(_published);
         _client.StartListening();
@@ -199,10 +201,35 @@ public sealed class CatalogueTests : IAsyncDisposable
         Assert.Empty(await _published.NextAsync(Ct));
     }
 
+    /// <summary>FMT-002: the settings file reaches the formatter, and identifiers take the connected database's spelling.</summary>
+    [Fact]
+    public async Task Formatting_FollowsTheSettingsFile_AndSpellsNamesAsTheDatabaseDoes()
+    {
+        await File.WriteAllTextAsync(_formatFile, """{ "casing": { "keywords": "lower", "functions": "lower", "dataTypes": "upper", "identifiers": "asDefined" } }""", Ct);
+        const string text = "SELECT CAST(c.name AS nvarchar(5)), COUNT(*)\nFROM DBO.customer AS c";
+        await OpenAsync(text);
+        await SetConnectionAsync("windows");
+        await WaitForStateAsync("ready");
+
+        var edits = await _client.InvokeWithParameterObjectAsync<LspTextEdit[]>(
+            "textDocument/formatting", new { textDocument = new { uri = Uri }, options = new { tabSize = 4, insertSpaces = true } }, Ct);
+
+        var lines = text.Split('\n');
+        foreach (var edit in edits.Reverse())
+        {
+            Assert.Equal(edit.Range.Start.Line, edit.Range.End.Line);
+            var line = lines[edit.Range.Start.Line];
+            lines[edit.Range.Start.Line] = line[..edit.Range.Start.Character] + edit.NewText + line[edit.Range.End.Character..];
+        }
+
+        Assert.Equal(["select cast(c.Name as NVARCHAR(5)), count(*)", "from dbo.Customer as c"], lines);
+    }
+
     public async ValueTask DisposeAsync()
     {
         _client.Dispose();
         _serverRpc.Dispose();
+        File.Delete(_formatFile);
         await Task.CompletedTask;
     }
 

@@ -99,7 +99,30 @@ public sealed class ResolutionDiagnosticService(ICatalogueSource catalogues) : I
     private static bool ContainsUse(SyntaxTree tree) =>
         tree.Root.DescendantNodes().Any(n => n.Kind == SyntaxKind.SimpleStatement && n.FirstToken.Text.Equals("USE", StringComparison.OrdinalIgnoreCase));
 
-    private sealed class Walker(SyntaxTree tree, CatalogueSnapshot? catalogue, CancellationToken cancellationToken)
+    /// <summary>
+    /// Names as the database spells them (FMT-002, <c>asDefined</c>): each table, view and column reference that resolves
+    /// to one catalogue definition, by token position, quoted as in the document. Empty without a verified catalogue and
+    /// after a <c>USE</c> (as for diagnostics), and under a case-sensitive collation, where a name that resolves is
+    /// already spelled that way. Queries with <c>FOR XML</c> or <c>FOR JSON</c> are left out: they return the spelling as data.
+    /// </summary>
+    public IReadOnlyDictionary<int, string> DefinedNames(DocumentSnapshot document, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        var tree = SyntaxTree.ParseShared(document.Text);
+        var names = new Dictionary<int, string>();
+        if (!ContainsUse(tree) && catalogues.GetCatalogue(document.Uri) is { IsVerified: true, IsCaseSensitive: false } catalogue)
+        {
+            new Walker(tree, catalogue, cancellationToken, names).Visit(tree.Root);
+        }
+
+        return names;
+    }
+
+    /// <param name="tree">The document.</param>
+    /// <param name="catalogue">The connection's catalogue.</param>
+    /// <param name="cancellationToken">Stops the walk.</param>
+    /// <param name="definedNames">Receives the definition's spelling of every reference that resolves; null to only diagnose.</param>
+    private sealed class Walker(SyntaxTree tree, CatalogueSnapshot? catalogue, CancellationToken cancellationToken, Dictionary<int, string>? definedNames = null)
     {
         private readonly ScopeBinder _binder = new(tree, catalogue, exact: true);
         private readonly List<SyntaxNode> _path = [];
@@ -111,10 +134,20 @@ public sealed class ResolutionDiagnosticService(ICatalogueSource catalogues) : I
         public void Visit(SyntaxNode node)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (definedNames is not null && ReturnsNamesAsData(node))
+            {
+                return;
+            }
+
             _path.Add(node);
             if (node.Kind == SyntaxKind.NamedTableSource && catalogue is not null)
             {
                 CheckObject(node);
+            }
+
+            if (node.Kind == SyntaxKind.InsertColumnList && definedNames is not null)
+            {
+                DefineInsertColumns(node);
             }
 
             if (node.Kind is SyntaxKind.Expression or SyntaxKind.ParenthesizedExpression)
@@ -169,7 +202,11 @@ public sealed class ResolutionDiagnosticService(ICatalogueSource catalogues) : I
                 return;
             }
 
-            if (SchemaCompletionService.Lookup(catalogue!, "name:" + string.Join('.', parts)) is null)
+            if (SchemaCompletionService.Lookup(catalogue!, "name:" + string.Join('.', parts)) is { } item)
+            {
+                DefineObject(name, item);
+            }
+            else
             {
                 var written = Written(name);
                 Found.Add(new Diagnostic(ResolutionDiagnosticIds.UnresolvedObject, DiagnosticSeverity.Warning, name.Span, $"Invalid object name '{written}'."));
@@ -252,7 +289,18 @@ public sealed class ResolutionDiagnosticService(ICatalogueSource catalogues) : I
                 return; // not an alias in scope, or its shape is not known exactly
             }
 
-            if (!columns.Any(c => string.Equals(c.Name, columnName, StringComparison.OrdinalIgnoreCase)))
+            if (columns.FirstOrDefault(c => string.Equals(c.Name, columnName, StringComparison.OrdinalIgnoreCase)) is { } definition)
+            {
+                if (definedNames is not null && _binder.CatalogueObjectOf(source) is var (table, isAliased))
+                {
+                    Define(column, definition.Name);
+                    if (!isAliased)
+                    {
+                        Define(qualifier, table.Name); // FROM dbo.Customer WHERE customer.Id = 1
+                    }
+                }
+            }
+            else
             {
                 Found.Add(new Diagnostic(
                     ResolutionDiagnosticIds.UnresolvedColumn,
@@ -303,6 +351,11 @@ public sealed class ResolutionDiagnosticService(ICatalogueSource catalogues) : I
 
             if (columnSets.Any(c => c!.Any(column => string.Equals(column.Name, name, StringComparison.OrdinalIgnoreCase))))
             {
+                if (definedNames is not null)
+                {
+                    DefineUnqualified(token, name, visible);
+                }
+
                 return;
             }
 
@@ -317,6 +370,93 @@ public sealed class ResolutionDiagnosticService(ICatalogueSource catalogues) : I
                 token.Span,
                 $"Invalid column name '{name}': no table in scope has it."));
         }
+
+        // ───────────────────────────── definitions (FMT-002) ─────────────────────────────
+
+        /// <summary>A name that more than one visible source has is re-cased only when they all spell it the same.</summary>
+        private void DefineUnqualified(SyntaxToken token, string name, List<SourceBinding> visible)
+        {
+            string? spelling = null;
+            foreach (var source in visible)
+            {
+                if (_binder.ColumnsOf(source)!.FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)) is not { } column)
+                {
+                    continue;
+                }
+
+                if (_binder.CatalogueObjectOf(source) is null || (spelling is not null && spelling != column.Name))
+                {
+                    return; // a CTE or derived table spells it as its own query does, which this format may change
+                }
+
+                spelling = column.Name;
+            }
+
+            Define(token, spelling!);
+        }
+
+        private void DefineObject(SyntaxNode name, DbObject item)
+        {
+            if (definedNames is null)
+            {
+                return;
+            }
+
+            var tokens = name.ChildTokens().ToList();
+            Define(tokens[^1], item.Name);
+            if (tokens.Count >= 3 && IsName(tokens[^3]))
+            {
+                Define(tokens[^3], item.Schema);
+            }
+        }
+
+        /// <summary><c>INSERT INTO t (a, b)</c>, and <c>WHEN NOT MATCHED THEN INSERT (a, b)</c> into the <c>MERGE</c> target.</summary>
+        private void DefineInsertColumns(SyntaxNode list)
+        {
+            var statement = _path.FindLast(n => n.Kind is SyntaxKind.InsertStatement or SyntaxKind.MergeStatement);
+            if (statement?.ChildNodes().FirstOrDefault(n => n.Kind == SyntaxKind.DmlTarget)?.ChildNodes().FirstOrDefault(n => n.Kind == SyntaxKind.NamedTableSource)
+                    ?.ChildNodes().FirstOrDefault(n => n.Kind == SyntaxKind.MultipartName) is not { } name)
+            {
+                return;
+            }
+
+            var parts = CompletionContextResolver.NameParts(name);
+            if (parts.Count == 0 || _binder.IsDefinedInDocument(parts[^1]) || (parts.Count == 1 && IsCteInScope(parts[0], list.Span.Start))
+                || SchemaCompletionService.Lookup(catalogue!, "name:" + string.Join('.', parts)) is not { } table)
+            {
+                return;
+            }
+
+            foreach (var token in list.DescendantTokens().Where(IsName))
+            {
+                var written = ScopeBinder.Display(token.Text);
+                if (table.Columns.FirstOrDefault(c => string.Equals(c.Name, written, StringComparison.OrdinalIgnoreCase)) is { } column)
+                {
+                    Define(token, column.Name);
+                }
+            }
+        }
+
+        private void Define(SyntaxToken token, string name) => definedNames![token.Position] = token.Text[0] switch
+        {
+            '[' => "[" + name.Replace("]", "]]", StringComparison.Ordinal) + "]",
+            '"' => "\"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"",
+            _ => name,
+        };
+
+        /// <summary>
+        /// A query with its own <c>FOR XML</c> / <c>FOR JSON</c>: element names and keys are the column names, table names and
+        /// aliases as written. With common table expressions, any such query in the statement: it may read their columns.
+        /// </summary>
+        private static bool ReturnsNamesAsData(SyntaxNode node) =>
+            node.Kind == SyntaxKind.QueryExpression
+                ? node.ChildNodes().Concat(node.ChildNodes().Where(n => n.Kind == SyntaxKind.QuerySpecification).SelectMany(n => n.ChildNodes())).Any(IsForXmlOrJson)
+                : node.Children[0] is SyntaxNode { Kind: SyntaxKind.WithClause } && node.DescendantNodes().Any(IsForXmlOrJson);
+
+        private static bool IsForXmlOrJson(SyntaxNode node) =>
+            node.Kind == SyntaxKind.ForClause
+            && node.DescendantTokens().ElementAtOrDefault(1) is { } kind
+            && (kind.Text.Equals("XML", StringComparison.OrdinalIgnoreCase) || kind.Text.Equals("JSON", StringComparison.OrdinalIgnoreCase));
 
         /// <summary>Whether every scope contributing visible sources (innermost, then correlated outer blocks) binds all its sources.</summary>
         private bool AllVisibleSourcesBound()

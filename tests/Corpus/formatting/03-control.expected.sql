@@ -14,9 +14,9 @@ ELSE IF @i = 2
     SELECT 2;
 ELSE
     SELECT 3;
-BEGIN try
+BEGIN TRY
     SELECT 1/0;
-END try
-BEGIN catch
-    throw;
-END catch
+END TRY
+BEGIN CATCH
+    THROW;
+END CATCH

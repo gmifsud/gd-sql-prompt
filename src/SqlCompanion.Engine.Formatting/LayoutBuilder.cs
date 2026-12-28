@@ -6,7 +6,7 @@ namespace SqlCompanion.Engine.Formatting;
 
 /// <summary>
 /// Builds the layout <see cref="Doc"/> for a CST. Every token is emitted exactly once, in source order, with its
-/// comments; only whitespace between tokens and keyword casing change. Statements the parser did not fully
+/// comments; only whitespace between tokens and the case of words change. Statements the parser did not fully
 /// understand (opaque, simple/DDL, or carrying a syntax diagnostic) are emitted verbatim.
 /// </summary>
 internal sealed class LayoutBuilder
@@ -48,10 +48,12 @@ internal sealed class LayoutBuilder
     private readonly ImmutableArray<SyntaxToken> _tokens;
     private readonly Dictionary<SyntaxToken, int> _index;
     private readonly bool[] _hasDiagnostic;
+    private readonly ImmutableArray<string> _words;
     private SyntaxToken? _blankAllowedFor;
 
-    private LayoutBuilder(SyntaxTree tree, StyleProfile profile)
+    private LayoutBuilder(SyntaxTree tree, StyleProfile profile, ImmutableArray<string> words)
     {
+        _words = words;
         _profile = profile;
         _text = tree.Text;
         _tokens = [.. tree.Root.DescendantTokens()];
@@ -106,7 +108,10 @@ internal sealed class LayoutBuilder
 
     private Doc ClauseBreak => _profile.CollapseShortQueries ? Doc.Line : Doc.HardLine;
 
-    public static Doc Build(SyntaxTree tree, StyleProfile profile) => new LayoutBuilder(tree, profile).Unit(tree.Root);
+    /// <param name="tree">The document.</param>
+    /// <param name="profile">The layout options.</param>
+    /// <param name="words">The text to emit for each token (<see cref="WordCasing.Apply(SyntaxTree, StyleProfile, IReadOnlyDictionary{int, string}?)"/>).</param>
+    public static Doc Build(SyntaxTree tree, StyleProfile profile, ImmutableArray<string> words) => new LayoutBuilder(tree, profile, words).Unit(tree.Root);
 
     // ───────────────────────────── statements ─────────────────────────────
 
@@ -703,14 +708,7 @@ internal sealed class LayoutBuilder
     private Doc Emit(SyntaxToken token) =>
         Doc.Concat(Separator(token), Leading(token), Doc.Verbatim(Cased(token)), Trailing(token));
 
-    private string Cased(SyntaxToken token) => token.Kind != SyntaxKind.KeywordToken
-        ? token.Text
-        : _profile.Keywords switch
-        {
-            KeywordCasing.Upper => token.Text.ToUpperInvariant(),
-            KeywordCasing.Lower => token.Text.ToLowerInvariant(),
-            _ => token.Text,
-        };
+    private string Cased(SyntaxToken token) => _words[_index[token]];
 
     /// <summary>Space between the source-previous token and this one.</summary>
     private Doc Separator(SyntaxToken next)

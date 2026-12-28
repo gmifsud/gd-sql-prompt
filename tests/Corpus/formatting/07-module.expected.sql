@@ -3,6 +3,6 @@ CREATE PROCEDURE dbo.p
     @b int = NULL
 AS
 BEGIN
-    SET nocount ON;
+    SET NOCOUNT ON;
     SELECT @a, @b
 END

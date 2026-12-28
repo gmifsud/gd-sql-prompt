@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <InternalsVisibleTo Include="SqlCompanion.Engine.Analysis" />
+    <InternalsVisibleTo Include="SqlCompanion.Engine.Formatting" />
     <InternalsVisibleTo Include="SqlCompanion.Engine.Tests" />
     <InternalsVisibleTo Include="SqlCompanion.History" />
   </ItemGroup>

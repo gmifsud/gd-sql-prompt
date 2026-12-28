@@ -109,8 +109,8 @@ public sealed class FormattingTests
     [Theory]
     [InlineData("select a , b from t", "SELECT a, b\nFROM t")]
     [InlineData("select a from t where x=1 and y between 1 and 2", "SELECT a\nFROM t\nWHERE x = 1 AND y BETWEEN 1 AND 2")]
-    [InlineData("select count( * ) from dbo . t", "SELECT count(*)\nFROM dbo.t")]
-    [InlineData("select count (*) from t", "SELECT count (*)\nFROM t")] // a space after an identifier is kept: INSERT INTO t (a)
+    [InlineData("select count( * ) from dbo . t", "SELECT COUNT(*)\nFROM dbo.t")]
+    [InlineData("select count (*) from t", "SELECT COUNT (*)\nFROM t")] // a space after an identifier is kept: INSERT INTO t (a)
     [InlineData("select a from t where b in(1,2)", "SELECT a\nFROM t\nWHERE b IN (1, 2)")]
     [InlineData("select convert (int, a) from t", "SELECT CONVERT(int, a)\nFROM t")]
     [InlineData("set @x=-1", "SET @x = -1")]
@@ -164,7 +164,8 @@ public sealed class FormattingTests
     [InlineData("SELECT a, go FROM t", "SELECT a,\ngo\nFROM t", "structure")]
     public void Verify_RejectsLayoutsThatChangeTheProgram(string original, string formatted, string expectedReason)
     {
-        var problem = SqlFormatter.Verify(SyntaxTree.Parse(original), SyntaxTree.Parse(formatted));
+        var tree = SyntaxTree.Parse(original);
+        var problem = SqlFormatter.Verify(tree, SyntaxTree.Parse(formatted), WordCasing.Apply(tree, StyleProfile.Default, definedNames: null));
 
         Assert.NotNull(problem);
         Assert.Contains(expectedReason, problem, StringComparison.Ordinal);

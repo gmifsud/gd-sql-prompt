@@ -9,6 +9,17 @@ public enum KeywordCasing
     Preserve,
 }
 
+public enum IdentifierCasing
+{
+    Preserve,
+
+    /// <summary>
+    /// The spelling in the connected database, for tables, views and columns that resolve to exactly one. There is no
+    /// upper or lower: a result set names its columns as the query writes them, so either would change results.
+    /// </summary>
+    AsDefined,
+}
+
 public enum CommaPlacement
 {
     /// <summary><c>a,</c> ⏎ <c>b</c></summary>
@@ -30,7 +41,10 @@ public enum LineEndingPolicy
 /// Formatting options (FMT-002 casing, FMT-003 whitespace, FMT-004 clause layout, FMT-006 commas; FMT-009 profiles).
 /// </summary>
 /// <param name="Name">Profile name, as accepted by <see cref="StyleProfile.Find"/>.</param>
-/// <param name="Keywords">Casing of reserved keywords. Non-reserved words, functions and data types are not cased yet.</param>
+/// <param name="Keywords">Casing of keywords, including words that are syntax only where they stand (<c>MATCHED</c>, <c>NOCOUNT</c>).</param>
+/// <param name="Functions">Casing of built-in functions where they are called.</param>
+/// <param name="DataTypes">Casing of built-in data types where a type stands.</param>
+/// <param name="Identifiers">Casing of table, view and column names; needs a connection.</param>
 /// <param name="IndentSize">Spaces per indentation level (ignored with <paramref name="UseTabs"/>).</param>
 /// <param name="UseTabs">Indent with one tab per level.</param>
 /// <param name="MaxLineWidth">Width a group must fit in to stay on one line.</param>
@@ -42,6 +56,9 @@ public enum LineEndingPolicy
 public sealed record StyleProfile(
     string Name,
     KeywordCasing Keywords = KeywordCasing.Upper,
+    KeywordCasing Functions = KeywordCasing.Upper,
+    KeywordCasing DataTypes = KeywordCasing.Lower,
+    IdentifierCasing Identifiers = IdentifierCasing.Preserve,
     int IndentSize = 4,
     bool UseTabs = false,
     int MaxLineWidth = 120,
@@ -51,7 +68,7 @@ public sealed record StyleProfile(
     LineEndingPolicy LineEndings = LineEndingPolicy.Preserve,
     int MaxBlankLines = 1)
 {
-    /// <summary>Upper-case keywords, four-space indent, every clause on its own line, trailing commas.</summary>
+    /// <summary>Upper-case keywords and functions, lower-case data types, four-space indent, every clause on its own line, trailing commas.</summary>
     public static StyleProfile Default { get; } = new("default");
 
     /// <summary>Short queries stay on one line; long ones break as in <see cref="Default"/>.</summary>
@@ -60,8 +77,8 @@ public sealed record StyleProfile(
     /// <summary><see cref="Default"/> with leading commas.</summary>
     public static StyleProfile LeadingCommas { get; } = new("leading-commas", Commas: CommaPlacement.Leading);
 
-    /// <summary><see cref="Default"/> with lower-case keywords.</summary>
-    public static StyleProfile Lowercase { get; } = new("lowercase", Keywords: KeywordCasing.Lower);
+    /// <summary><see cref="Default"/> with lower-case keywords and functions.</summary>
+    public static StyleProfile Lowercase { get; } = new("lowercase", Keywords: KeywordCasing.Lower, Functions: KeywordCasing.Lower);
 
     public static FrozenDictionary<string, StyleProfile> BuiltIn { get; } =
         new[] { Default, Compact, LeadingCommas, Lowercase }.ToFrozenDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);

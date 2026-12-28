@@ -38,6 +38,7 @@ public sealed class EngineConnectionTests : IDisposable
         info.Environment["SQLCOMPANION_HISTORY"] = Path.Combine(_profile, "history.db");
         info.Environment["SQLCOMPANION_HISTORY_SETTINGS"] = Path.Combine(_profile, "history.json");
         info.Environment["SQLCOMPANION_RULES"] = Path.Combine(_profile, "rules.json");
+        info.Environment["SQLCOMPANION_FORMAT"] = Path.Combine(_profile, "format.json");
         return info;
     }
 

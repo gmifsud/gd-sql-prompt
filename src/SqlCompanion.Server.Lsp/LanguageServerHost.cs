@@ -25,6 +25,7 @@ public static class LanguageServerHost
     /// <param name="aliases">Alias conventions (CMP-007); null for the defaults (tests).</param>
     /// <param name="usage">Local usage history for ranking (CMP-011); null ranks by relevance and label only.</param>
     /// <param name="rules">Rule severities (ANA-007), personal and per project; null for the defaults (tests).</param>
+    /// <param name="format">Formatting style (FMT-002); null for the default profile (tests).</param>
     /// <param name="history">SQL history (HIS-001); null keeps none (tests).</param>
     public static (JsonRpc Rpc, LanguageServer Server) Start(
         Stream sending,
@@ -36,16 +37,18 @@ public static class LanguageServerHost
         AliasSettings? aliases = null,
         UsageHistory? usage = null,
         RuleSettings? rules = null,
+        FormatSettings? format = null,
         HistoryRecorder? history = null)
     {
         var connections = new DocumentConnections(catalogueProvider, message => Console.Error.WriteLine(message), catalogueStore);
+        var resolution = new ResolutionDiagnosticService(connections);
         var diagnostics = new CompositeDiagnosticService(
-            new SyntaxDiagnosticService(), new ResolutionDiagnosticService(connections), new QueryRiskDiagnosticService());
+            new SyntaxDiagnosticService(), resolution, new QueryRiskDiagnosticService());
         var server = new LanguageServer(
             new RankedCompletionService(
                 new SnippetCompletionService(new SchemaCompletionService(connections, relationships, aliases is null ? null : () => aliases.Current), snippets ?? new SnippetLibrary([])),
                 usage),
-            new SqlFormattingService(StyleProfile.Default),
+            new SqlFormattingService(() => format?.Current ?? StyleProfile.Default, resolution.DefinedNames),
             rules is null ? diagnostics : new ConfiguredDiagnosticService(diagnostics, rules.For),
             connections,
             new SignatureHelpService(connections),
