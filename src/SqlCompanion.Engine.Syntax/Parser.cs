@@ -65,10 +65,13 @@ internal sealed class Parser
 
     private static readonly FrozenSet<string> MergeOnStops = FrozenSet.Create(StringComparer.OrdinalIgnoreCase, "WHEN");
 
-    private static readonly FrozenSet<string> MergeWhenStops = FrozenSet.Create(StringComparer.OrdinalIgnoreCase, "THEN");
+    private static readonly FrozenSet<string> MergeWhenStops = FrozenSet.Create(StringComparer.OrdinalIgnoreCase, "THEN", "WHEN");
 
     private static readonly FrozenSet<string> MergeSetStops = FrozenSet.Create(
         StringComparer.OrdinalIgnoreCase, "WHEN", "OUTPUT", "OPTION");
+
+    private static readonly FrozenSet<string> MergeActions = FrozenSet.Create(
+        StringComparer.OrdinalIgnoreCase, "UPDATE", "DELETE", "INSERT");
 
     /// <summary>Non-reserved words that cannot be a table alias because they continue the statement.</summary>
     private static readonly FrozenSet<string> NonAliasWords = FrozenSet.Create(
@@ -1630,7 +1633,7 @@ internal sealed class Parser
             return caseDepth == 0;
         }
 
-        if (stops is not null && IsWordIn(Current, stops) && IsStopInContext())
+        if (stops is not null && IsWordIn(Current, stops) && IsStopInContext(caseDepth))
         {
             return true;
         }
@@ -1639,8 +1642,19 @@ internal sealed class Parser
     }
 
     /// <summary>Context checks for stop words that are also used inside expressions.</summary>
-    private bool IsStopInContext()
+    private bool IsStopInContext(int caseDepth)
     {
+        // WHEN and THEN belong to an open CASE, unless it is unfinished and the MERGE has moved on.
+        if (caseDepth > 0 && At("WHEN"))
+        {
+            return IsMergeBranchStart();
+        }
+
+        if (caseDepth > 0 && At("THEN"))
+        {
+            return IsWordIn(PeekToken(1), MergeActions);
+        }
+
         if (At("GROUP"))
         {
             return !IsWord(Previous, "WITHIN"); // STRING_AGG(…) WITHIN GROUP (…)
@@ -1657,5 +1671,23 @@ internal sealed class Parser
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// <c>WHEN [NOT] MATCHED</c> followed by <c>AND</c>, <c>BY</c> or <c>THEN</c>. <c>MATCHED</c> is not reserved, so
+    /// <c>CASE x WHEN Matched THEN 1</c> may name a column; only a MERGE action after <c>THEN</c> tells them apart.
+    /// </summary>
+    private bool IsMergeBranchStart()
+    {
+        var negated = IsWord(PeekToken(1), "NOT");
+        var offset = negated ? 2 : 1;
+        if (!IsWord(PeekToken(offset), "MATCHED"))
+        {
+            return false;
+        }
+
+        var next = PeekToken(offset + 1);
+        return IsWord(next, "AND") || IsWord(next, "BY")
+            || IsWord(next, "THEN") && (negated || IsWordIn(PeekToken(offset + 2), MergeActions));
     }
 }
