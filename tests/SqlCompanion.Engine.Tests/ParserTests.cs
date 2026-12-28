@@ -133,6 +133,67 @@ public sealed class ParserTests
         Assert.Contains(tree.Diagnostics, d => d.Id == SyntaxDiagnosticIds.ExpectedCloseParen);
     }
 
+    [Theory]
+    [InlineData("ON a.Id = b.Id WHEN MATCHED THEN UPDATE SET a.X = CASE WHEN b.Y = 1 THEN 1 END;",
+        SyntaxKind.SetClause, "SET a.X = CASE WHEN b.Y = 1 THEN 1 END", 1)]
+    [InlineData("ON a.Id = b.Id WHEN MATCHED THEN UPDATE SET a.X = CASE b.Y WHEN 1 THEN CASE WHEN b.Z = 1 THEN 1 ELSE 2 END ELSE 3 END, a.W = 1 WHEN NOT MATCHED THEN INSERT (X) VALUES (1);",
+        SyntaxKind.SetClause, "SET a.X = CASE b.Y WHEN 1 THEN CASE WHEN b.Z = 1 THEN 1 ELSE 2 END ELSE 3 END, a.W = 1", 2)]
+    [InlineData("ON a.Id = CASE WHEN b.Y = 1 THEN 1 ELSE 2 END WHEN MATCHED THEN DELETE;",
+        SyntaxKind.OnClause, "ON a.Id = CASE WHEN b.Y = 1 THEN 1 ELSE 2 END", 1)]
+    [InlineData("ON a.Id = b.Id WHEN MATCHED AND CASE WHEN b.Y = 1 THEN 1 ELSE 0 END = 1 THEN DELETE WHEN NOT MATCHED THEN INSERT (X) VALUES (1);",
+        SyntaxKind.MergeWhenClause, "WHEN MATCHED AND CASE WHEN b.Y = 1 THEN 1 ELSE 0 END = 1 THEN DELETE", 2)]
+    [InlineData("ON a.Id = b.Id WHEN NOT MATCHED THEN INSERT (X) VALUES (CASE WHEN b.Y = 1 THEN 1 END) WHEN NOT MATCHED BY SOURCE THEN DELETE;",
+        SyntaxKind.ValuesClause, "VALUES (CASE WHEN b.Y = 1 THEN 1 END)", 2)]
+    [InlineData("ON a.Id = b.Id WHEN MATCHED THEN UPDATE SET a.X = CASE b.Y WHEN Matched THEN 1 END;", // MATCHED is not reserved: here a column
+        SyntaxKind.SetClause, "SET a.X = CASE b.Y WHEN Matched THEN 1 END", 1)]
+    [InlineData("ON a.Id = b.Id WHEN MATCHED THEN UPDATE SET a.X = CASE WHEN NOT Matched = 1 THEN 1 END;",
+        SyntaxKind.SetClause, "SET a.X = CASE WHEN NOT Matched = 1 THEN 1 END", 1)]
+    public void CaseInMerge_StaysInItsClause(string clauses, SyntaxKind clause, string expected, int branches)
+    {
+        var merge = Assert.Single(Statements("MERGE a USING b " + clauses));
+        Assert.Equal(SyntaxKind.MergeStatement, merge.Kind);
+        Assert.Equal(expected, Text(merge.DescendantNodes().First(n => n.Kind == clause)));
+        Assert.Equal(branches, merge.ChildNodes().Count(n => n.Kind == SyntaxKind.MergeWhenClause));
+    }
+
+    [Theory]
+    [InlineData("ON a.Id = CASE WHEN b.Y = 1 THEN 1\nWHEN MATCHED THEN DELETE;",
+        "WHEN MATCHED THEN DELETE")]
+    [InlineData("ON a.Id = b.Id WHEN MATCHED THEN UPDATE SET a.X = CASE\nWHEN NOT MATCHED BY SOURCE THEN DELETE;",
+        "WHEN MATCHED THEN UPDATE SET a.X = CASE", "WHEN NOT MATCHED BY SOURCE THEN DELETE")]
+    [InlineData("ON a.Id = b.Id WHEN MATCHED THEN UPDATE SET a.X = CASE WHEN\nWHEN MATCHED AND b.Y = 2 THEN DELETE;",
+        "WHEN MATCHED THEN UPDATE SET a.X = CASE WHEN", "WHEN MATCHED AND b.Y = 2 THEN DELETE")]
+    [InlineData("ON a.Id = b.Id WHEN MATCHED THEN UPDATE SET a.X = CASE WHEN b.Y = 1 THEN 1\nWHEN NOT MATCHED THEN INSERT (X) VALUES (1);",
+        "WHEN MATCHED THEN UPDATE SET a.X = CASE WHEN b.Y = 1 THEN 1", "WHEN NOT MATCHED THEN INSERT (X) VALUES (1)")]
+    [InlineData("ON a.Id = b.Id WHEN MATCHED AND CASE WHEN b.Y = 1 THEN 1\nTHEN DELETE;",
+        "WHEN MATCHED AND CASE WHEN b.Y = 1 THEN 1\nTHEN DELETE")]
+    [InlineData("ON a.Id = b.Id WHEN MATCHED AND CASE WHEN b.Y = 1 THEN 1\nWHEN NOT MATCHED THEN INSERT (X) VALUES (1);",
+        "WHEN MATCHED AND CASE WHEN b.Y = 1 THEN 1", "WHEN NOT MATCHED THEN INSERT (X) VALUES (1)")]
+    public void UnfinishedCaseInMerge_EndsAtTheNextBranch(string clauses, params string[] branches)
+    {
+        var merge = Assert.Single(Statements("MERGE a USING b " + clauses));
+        Assert.Equal(SyntaxKind.MergeStatement, merge.Kind);
+        Assert.Equal(branches, merge.ChildNodes().Where(n => n.Kind == SyntaxKind.MergeWhenClause).Select(Text));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("\nSELECT 1", SyntaxKind.SelectStatement)]
+    [InlineData(";\nSELECT 1", SyntaxKind.SelectStatement)]
+    public void UnfinishedCaseInMerge_EndsWithTheStatement(string rest, params SyntaxKind[] following)
+    {
+        var statements = Statements("MERGE a USING b ON a.Id = b.Id WHEN MATCHED THEN UPDATE SET a.X = CASE WHEN b.Y = 1 THEN 1" + rest);
+        Assert.Equal([SyntaxKind.MergeStatement, .. following], statements.Select(n => n.Kind));
+        Assert.Equal(
+            "SET a.X = CASE WHEN b.Y = 1 THEN 1",
+            Text(statements[0].DescendantNodes().Single(n => n.Kind == SyntaxKind.SetClause)));
+    }
+
+    private static SyntaxNode[] Statements(string sql) =>
+        [.. SyntaxTree.Parse(sql).Root.ChildNodes().Single(n => n.Kind == SyntaxKind.Batch).ChildNodes()];
+
+    private static string Text(SyntaxNode node) => node.ToFullString().Trim();
+
     private static void AssertLossless(string text)
     {
         var tree = SyntaxTree.Parse(text);
