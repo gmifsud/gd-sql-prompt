@@ -55,6 +55,30 @@ public sealed class ParserTests
             kinds);
     }
 
+    /// <summary>WHEN and THEN belong to CASE and to MERGE.</summary>
+    [Theory]
+    [InlineData("ON t.a = CASE WHEN s.a = 1 THEN 1 ELSE 0 END WHEN MATCHED THEN DELETE", 1)]
+    [InlineData("ON t.a = s.a WHEN MATCHED AND CASE WHEN s.a = 1 THEN 1 ELSE 0 END = 1 THEN DELETE WHEN NOT MATCHED THEN INSERT (a) VALUES (1)", 2)]
+    [InlineData("ON t.a = s.a WHEN MATCHED THEN UPDATE SET a = CASE WHEN s.a = 1 THEN 1 END, b = 2 WHEN NOT MATCHED THEN INSERT (a) VALUES (1)", 2)]
+    [InlineData("ON t.a = s.a WHEN MATCHED THEN UPDATE SET a = CASE s.a WHEN 1 THEN CASE WHEN s.b = 1 THEN 2 END WHEN 2 THEN 3 END WHEN NOT MATCHED BY SOURCE THEN DELETE", 2)]
+    [InlineData("ON t.a = s.a WHEN MATCHED THEN UPDATE SET a = CASE s.a WHEN Matched THEN 1 ELSE 2 END", 1)] // a column of that name
+    [InlineData("ON t.a = s.a WHEN MATCHED THEN UPDATE SET a = CASE WHEN NOT Matched = 1 THEN 1 END", 1)]
+    // END still to be typed: the clauses that follow are not the CASE's
+    [InlineData("ON t.a = s.a WHEN MATCHED THEN UPDATE SET a = CASE WHEN s.a = 1 THEN 1 WHEN NOT MATCHED THEN INSERT (a) VALUES (1)", 2)]
+    [InlineData("ON t.a = s.a WHEN MATCHED THEN UPDATE SET a = CASE WHEN s.a = 1 WHEN NOT MATCHED BY SOURCE AND t.b = 1 THEN DELETE", 2)]
+    [InlineData("ON t.a = CASE WHEN MATCHED AND s.b = 1 THEN DELETE", 1)]
+    [InlineData("ON t.a = CASE s.a WHEN MATCHED THEN DELETE", 1)]
+    [InlineData("ON t.a = s.a WHEN MATCHED AND CASE WHEN s.a = 1 THEN 1 THEN DELETE", 1)]
+    public void CaseInsideMerge_KeepsItsWhenAndThen(string clauses, int expectedWhenClauses)
+    {
+        var batch = SyntaxTree.Parse("MERGE t USING s " + clauses + " OUTPUT $action;\nSELECT 1;").Root.ChildNodes().Single(n => n.Kind == SyntaxKind.Batch);
+
+        Assert.Equal([SyntaxKind.MergeStatement, SyntaxKind.SelectStatement], batch.ChildNodes().Select(n => n.Kind));
+        var merge = batch.ChildNodes().First();
+        Assert.Equal(expectedWhenClauses, merge.DescendantNodes().Count(n => n.Kind == SyntaxKind.MergeWhenClause));
+        Assert.Equal(SyntaxKind.OutputClause, merge.ChildNodes().Last().Kind);
+    }
+
     [Theory]
     [InlineData("GRANT SELECT, INSERT ON dbo.t TO u")]
     [InlineData("ALTER TABLE t ADD CONSTRAINT fk FOREIGN KEY (a) REFERENCES u (a) ON DELETE SET NULL ON UPDATE CASCADE")]

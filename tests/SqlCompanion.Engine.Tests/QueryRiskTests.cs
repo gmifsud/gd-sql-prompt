@@ -110,6 +110,7 @@ public sealed class QueryRiskTests
     [InlineData("SELECT * FROM t WHERE EXISTS (SELECT 1 FROM u WHERE u.a ‹= NULL›);")] // once, not once per level
     [InlineData("SELECT * FROM t WHERE CASE WHEN a = 1 THEN b END ‹= NULL›;")]
     [InlineData("MERGE t USING u ON t.Id = u.Id WHEN MATCHED AND t.a ‹= NULL› THEN DELETE;")]
+    [InlineData("MERGE t USING u ON t.Id = u.Id WHEN MATCHED THEN UPDATE SET a = CASE WHEN u.b = 1 THEN 1 WHEN u.b ‹= NULL› THEN 2 END;")]
     public void NullComparisonsInConditions_AreReported(string marked) => AssertDiagnostics(marked, Null);
 
     [Theory]
@@ -128,6 +129,7 @@ public sealed class QueryRiskTests
     [InlineData("SELECT * FROM t WHERE a = NULLIF(b, 1);")]
     [InlineData("SELECT * FROM t WHERE a = CASE WHEN b = 1 THEN NULL ELSE c END;")]
     [InlineData("MERGE t USING u ON t.Id = u.Id WHEN MATCHED THEN UPDATE SET a = NULL;")]
+    [InlineData("MERGE t USING u ON t.Id = u.Id WHEN MATCHED THEN UPDATE SET a = CASE WHEN u.b = 1 THEN 1 END, c = NULL WHEN NOT MATCHED BY SOURCE THEN UPDATE SET c = NULL;")]
     [InlineData("SET ANSI_NULLS OFF;\nGO\nSELECT * FROM t WHERE a = NULL;")] // true there
     [InlineData("SET ANSI_NULLS, QUOTED_IDENTIFIER OFF;\nSELECT * FROM t WHERE a = NULL;")]
     public void AssignmentsAliasesDefaultsAndNullTests_AreNotReported(string text) => AssertDiagnostics(text, Null);

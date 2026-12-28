@@ -67,6 +67,9 @@ internal sealed class Parser
 
     private static readonly FrozenSet<string> MergeWhenStops = FrozenSet.Create(StringComparer.OrdinalIgnoreCase, "THEN");
 
+    private static readonly FrozenSet<string> MergeActions = FrozenSet.Create(
+        StringComparer.OrdinalIgnoreCase, "UPDATE", "DELETE", "INSERT");
+
     private static readonly FrozenSet<string> MergeSetStops = FrozenSet.Create(
         StringComparer.OrdinalIgnoreCase, "WHEN", "OUTPUT", "OPTION");
 
@@ -1630,7 +1633,7 @@ internal sealed class Parser
             return caseDepth == 0;
         }
 
-        if (stops is not null && IsWordIn(Current, stops) && IsStopInContext())
+        if (stops is not null && IsWordIn(Current, stops) && IsStopInContext(caseDepth))
         {
             return true;
         }
@@ -1638,9 +1641,38 @@ internal sealed class Parser
         return IsStatementStart(_position);
     }
 
-    /// <summary>Context checks for stop words that are also used inside expressions.</summary>
-    private bool IsStopInContext()
+    /// <summary>
+    /// Whether a WHEN or THEN met inside a CASE is nevertheless the MERGE statement's, because the END is still to be
+    /// typed. No CASE can go on like this: a branch is not a statement, and <c>MATCHED</c>, were it a column, is not a
+    /// condition by itself.
+    /// </summary>
+    private bool IsMergeWhenOrThen(int index)
     {
+        if (IsWord(TokenAt(index), "THEN"))
+        {
+            return IsWordIn(TokenAt(index + 1), MergeActions);
+        }
+
+        var isNegated = IsWord(TokenAt(index + 1), "NOT");
+        var matched = index + (isNegated ? 2 : 1);
+        if (!IsWord(TokenAt(matched), "MATCHED"))
+        {
+            return false;
+        }
+
+        // CASE State WHEN Matched THEN 1: a value, not a clause.
+        var next = TokenAt(matched + 1);
+        return IsWord(next, "AND") || IsWord(next, "BY") || IsWord(next, "THEN") && (isNegated || IsWordIn(TokenAt(matched + 2), MergeActions));
+    }
+
+    /// <summary>Context checks for stop words that are also used inside expressions.</summary>
+    private bool IsStopInContext(int caseDepth)
+    {
+        if (caseDepth > 0 && (At("WHEN") || At("THEN")))
+        {
+            return IsMergeWhenOrThen(_position);
+        }
+
         if (At("GROUP"))
         {
             return !IsWord(Previous, "WITHIN"); // STRING_AGG(…) WITHIN GROUP (…)

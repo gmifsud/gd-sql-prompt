@@ -72,6 +72,18 @@ public sealed class CompletionContextTests
         Assert.Equal(expected, Resolve(markedText).Clause);
 
     [Theory]
+    [InlineData("MERGE t USING s ON t.a = s.a WHEN MATCHED THEN UPDATE SET t.a = CASE WHEN | = 1 THEN 2 END;", CompletionClause.SetList)]
+    [InlineData("MERGE t USING s ON t.a = s.a WHEN MATCHED THEN UPDATE SET t.a = CASE WHEN s.b = 1 THEN | END, t.c = 1;", CompletionClause.SetList)]
+    [InlineData("MERGE t USING s ON t.a = s.a WHEN MATCHED THEN UPDATE SET t.a = CASE WHEN s.b = 1 THEN 2 END, |", CompletionClause.SetList)]
+    [InlineData("MERGE t USING s ON t.a = CASE WHEN s.b = 1 THEN | END WHEN MATCHED THEN DELETE;", CompletionClause.JoinCondition)]
+    public void CaseInsideMerge_IsStillTheClauseAroundIt(string markedText, CompletionClause expected)
+    {
+        var context = Resolve(markedText);
+        Assert.Equal(expected, context.Clause);
+        Assert.Equal(["t", "s"], context.Sources.Select(s => s.ExposedName));
+    }
+
+    [Theory]
     [InlineData("SELECT|* FROM t", CompletionClause.SelectList)]
     [InlineData("SELECT a FROM t WHERE a IN|(1, 2)", CompletionClause.Where)]
     public void CompleteKeywordAtCaret_IsNotTreatedAsPartialWord(string markedText, CompletionClause expected) =>
