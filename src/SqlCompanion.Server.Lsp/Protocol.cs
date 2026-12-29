@@ -150,6 +150,21 @@ public sealed record HistoryDeleteParams(long? TabId, bool All);
 
 public sealed record LspDiagnostic(LspRange Range, int Severity, string Code, string Source, string Message);
 
+/// <summary><c>sqlwc/rules</c>: the document whose rules are asked for (ANA-010).</summary>
+public sealed record RulesParams(TextDocumentIdentifier TextDocument);
+
+/// <summary>
+/// A rule as it applies to the document. Severities are <c>error</c>, <c>warning</c>, <c>information</c>, <c>hint</c> and
+/// <c>off</c>; <c>SetBy</c> is <c>default</c>, <c>personal</c> or <c>project</c>.
+/// </summary>
+public sealed record LspRule(string Id, string Title, string Rationale, bool IsConfigurable, string Severity, string DefaultSeverity, string SetBy);
+
+/// <summary><c>sqlwc/setRule</c>: a rule's severity in the personal file.</summary>
+public sealed record SetRuleParams(TextDocumentIdentifier TextDocument, string Rule, string Severity);
+
+/// <summary><c>Problem</c> says why nothing was changed; null when it was.</summary>
+public sealed record LspSetRuleResult(string? Problem);
+
 public sealed record PublishDiagnosticsParams(string Uri, int? Version, IReadOnlyList<LspDiagnostic> Diagnostics);
 
 /// <summary>LSP <c>CompletionItemKind</c> values.</summary>

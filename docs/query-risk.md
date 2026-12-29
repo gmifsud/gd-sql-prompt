@@ -62,6 +62,8 @@ Configurable rules: `SQLC0201`–`0203` ([resolution](diagnostics.md)) and `SQLC
 | `sqlcompanion.json`, in the script's folder or the nearest folder above it | The project; commit it with the scripts | Editor and CLI |
 | `%APPDATA%\SqlCompanion\rules.json` (or the file `SQLCOMPANION_RULES` names) | You: every script, and unsaved queries | Editor only |
 
+The [analysis panel](analysis-panel.md) edits the personal file for you, in effect at once.
+
 The project file wins, rule by rule, so a team's setting cannot be weakened by a personal one. Only the nearest
 project file is read; files do not merge up the tree.
 
@@ -93,5 +95,5 @@ intent, so such projects should lower it in `sqlcompanion.json`.
 ## Next
 
 - Inline suppressions with a reason (ANA-008), for one deliberate statement in a file.
-- An analysis panel (ANA-010) and SARIF output (ANA-011).
+- SARIF output (ANA-011).
 - `MERGE` with an unconditional `NOT MATCHED BY SOURCE THEN DELETE`.

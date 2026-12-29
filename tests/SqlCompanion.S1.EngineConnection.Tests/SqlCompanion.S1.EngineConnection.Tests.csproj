@@ -10,6 +10,7 @@
   <ItemGroup>
     <Compile Include="..\..\spikes\S1.SsmsHost\Engine\*.cs" LinkBase="Engine" />
     <Compile Include="..\..\spikes\S1.SsmsHost\Environments\EnvironmentRules.cs" LinkBase="Environments" />
+    <Compile Include="..\..\spikes\S1.SsmsHost\Analysis\FindingList.cs" LinkBase="Analysis" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\SqlCompanion.Server.Lsp\SqlCompanion.Server.Lsp.csproj" />

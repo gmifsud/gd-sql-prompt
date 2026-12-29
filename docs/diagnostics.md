@@ -74,7 +74,8 @@ The LSP server re-analyses a document whenever its text changes, its connection 
 including to none), or its catalogue loads or reloads (`CatalogueCache.Updated`). Opening a query before its
 catalogue arrives therefore still produces warnings once it does. Each analysis carries a per-document generation,
 and only the latest analysis of the current version is published. Neither an older version nor an older catalogue
-can overwrite newer results.
+can overwrite newer results. (Until 0.29.0 the SSMS extension dropped such a repeated analysis, so there the warnings
+waited for the next edit.)
 
 ## Evidence (2026-11-29)
 

@@ -41,6 +41,8 @@ public sealed class DocumentStore
         }
     }
 
+    public IReadOnlyList<string> Uris => [.. _documents.Keys];
+
     public void Remove(string uri) => _documents.TryRemove(uri, out _);
 
     public bool IsCurrent(DocumentSnapshot snapshot) =>

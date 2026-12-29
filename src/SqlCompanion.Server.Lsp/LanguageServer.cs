@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
 using SqlCompanion.Engine;
+using SqlCompanion.Engine.Analysis;
 using SqlCompanion.Engine.Binding;
 using SqlCompanion.History;
 using StreamJsonRpc;
@@ -29,6 +30,7 @@ public sealed class LanguageServer : IDisposable
     private readonly IColumnPickerService? columns;
     private readonly UsageHistory? usage;
     private readonly HistoryRecorder? history;
+    private readonly RuleSettings rules;
     private readonly DocumentStore _documents = new();
     private readonly ConcurrentDictionary<string, int> _analysisGeneration = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _publishing = new(1, 1);
@@ -36,8 +38,9 @@ public sealed class LanguageServer : IDisposable
     private bool _shutdownRequested;
 
     public LanguageServer(ICompletionService completion, IFormattingService formatting, IDiagnosticService diagnostics, DocumentConnections? connections = null, ISignatureHelpService? signatures = null, IWildcardExpansionService? wildcards = null,
-        IColumnPickerService? columns = null, UsageHistory? usage = null, HistoryRecorder? history = null)
+        IColumnPickerService? columns = null, UsageHistory? usage = null, HistoryRecorder? history = null, RuleSettings? rules = null)
     {
+        this.rules = rules ?? new RuleSettings(personalPath: null);
         this.history = history;
         this.usage = usage;
         this.signatures = signatures;
@@ -166,6 +169,38 @@ public sealed class LanguageServer : IDisposable
     {
         ArgumentNullException.ThrowIfNull(parameters);
         return connections?.Status(parameters.TextDocument.Uri) ?? new LspCatalogueStatus("no-connection", null, null, 0, null, null, null);
+    }
+
+    /// <summary>ANA-010: what the rules mean, and how severe each is for the document.</summary>
+    [JsonRpcMethod("sqlwc/rules", UseSingleObjectParameterDeserialization = true)]
+    public IReadOnlyList<LspRule> Rules(RulesParams parameters)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return
+        [
+            .. rules.Describe(parameters.TextDocument.Uri).Select(s => new LspRule(
+                s.Rule.Id, s.Rule.Title, s.Rule.Rationale, s.Rule.IsConfigurable, RuleConfiguration.NameOf(s.Severity), RuleConfiguration.NameOf(s.Rule.DefaultSeverity),
+                s.Origin switch { RuleOrigin.Project => "project", RuleOrigin.Personal => "personal", _ => "default" })),
+        ];
+    }
+
+    /// <summary>ANA-007, ANA-010: changes a rule in the personal file and shows the effect in every open document.</summary>
+    [JsonRpcMethod("sqlwc/setRule", UseSingleObjectParameterDeserialization = true)]
+    public LspSetRuleResult SetRule(SetRuleParams parameters)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        if (!RuleConfiguration.TryReadSeverity(parameters.Severity ?? string.Empty, out var severity))
+        {
+            return new LspSetRuleResult("unknown severity");
+        }
+
+        var problem = rules.Set(parameters.TextDocument.Uri, parameters.Rule ?? string.Empty, severity);
+        if (problem is null)
+        {
+            Reanalyse(_documents.Uris);
+        }
+
+        return new LspSetRuleResult(problem);
     }
 
     [JsonRpcMethod("textDocument/completion", UseSingleObjectParameterDeserialization = true)]

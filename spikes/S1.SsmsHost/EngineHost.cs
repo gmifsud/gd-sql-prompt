@@ -18,9 +18,6 @@ internal static class EngineHost
 
     private static readonly Lazy<EngineConnection> Instance = new(Create, LazyThreadSafetyMode.ExecutionAndPublication);
 
-    /// <summary>Latest diagnostics per document URI; taggers listen for changes.</summary>
-    public static event Action<PublishedDiagnostics>? DiagnosticsPublished;
-
     public static EngineConnection Engine => Instance.Value;
 
     public static bool IsCreated => Instance.IsValueCreated;
@@ -42,7 +39,7 @@ internal static class EngineHost
         engine.DiagnosticsPublished += published =>
         {
             LogDiagnosticsChange(published, engine);
-            DiagnosticsPublished?.Invoke(published);
+            Analysis.QueryFindings.Publish(published);
         };
         return engine;
     }

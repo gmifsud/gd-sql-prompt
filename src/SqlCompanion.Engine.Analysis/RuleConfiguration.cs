@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using System.Collections.Immutable;
+using System.Text;
 using System.Text.Json;
 using SqlCompanion.Engine.Binding;
 
@@ -91,6 +92,116 @@ public sealed class RuleConfiguration
         return new RuleConfiguration(_rules.SetItems(other._rules), Problems.AddRange(other.Problems));
     }
 
+    /// <summary>Whether this configuration names the rule, and the severity it gives it; null is off.</summary>
+    public bool TryGetSeverity(string rule, out DiagnosticSeverity? severity) => _rules.TryGetValue(rule, out severity);
+
+    /// <summary>
+    /// The file's text with one rule changed. Only that entry is touched, so comments, order and other sections stay as
+    /// they are.
+    /// </summary>
+    /// <param name="json">The present text; null or blank when there is no file.</param>
+    /// <param name="rule">A configurable rule.</param>
+    /// <param name="severity">Its severity; null turns it off.</param>
+    /// <exception cref="JsonException">The present text is not usable: it is never overwritten.</exception>
+    public static string Set(string? json, string rule, DiagnosticSeverity? severity)
+    {
+        if (!ConfigurableRules.TryGetValue(rule, out var id))
+        {
+            throw new ArgumentException("Not a configurable rule.", nameof(rule));
+        }
+
+        var value = $"\"{NameOf(severity)}\"";
+        var entry = $"\"{id}\": {value}";
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return $$"""
+                {
+                  "rules": {
+                    {{entry}}
+                  }
+                }
+
+                """;
+        }
+
+        var text = Encoding.UTF8.GetBytes(json);
+        using (var present = new MemoryStream(text))
+        {
+            Parse(present);
+        }
+
+        var (at, length, insert) = FindEdit(text, id, entry, value);
+        byte[] changed = [.. text.AsSpan(0, at), .. Encoding.UTF8.GetBytes(insert), .. text.AsSpan(at + length)];
+        using var check = new MemoryStream(changed);
+        return Parse(check).TryGetSeverity(id, out var set) && set == severity
+            ? Encoding.UTF8.GetString(changed)
+            : throw new JsonException("The entry could not be changed.");
+    }
+
+    /// <summary>Replaces the rule's value, else adds an entry to "rules", else adds "rules". As when reading, the last of equal names counts.</summary>
+    private static (int At, int Length, string Insert) FindEdit(byte[] text, string id, string entry, string value)
+    {
+        var reader = new Utf8JsonReader(text, new JsonReaderOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+        reader.Read();
+        var root = (int)reader.BytesConsumed; // after the opening brace
+        var isRootEmpty = true;
+        (int At, int Length, string Insert)? edit = null;
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+            isRootEmpty = false;
+            var isRules = reader.ValueTextEquals("rules");
+            reader.Read();
+            if (!isRules)
+            {
+                reader.Skip();
+                continue;
+            }
+
+            var start = (int)reader.BytesConsumed;
+            var isEmpty = true;
+            (int, int, string)? existing = null;
+            while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+            {
+                isEmpty = false;
+                var isIt = string.Equals(reader.GetString(), id, StringComparison.OrdinalIgnoreCase);
+                reader.Read();
+                var from = (int)reader.TokenStartIndex;
+                reader.Skip();
+                if (isIt)
+                {
+                    existing = (from, (int)reader.BytesConsumed - from, value);
+                }
+            }
+
+            edit = existing ?? Insertion(text, start, entry, isEmpty);
+        }
+
+        return edit ?? Insertion(text, root, $"\"rules\": {{ {entry} }}", isRootEmpty);
+    }
+
+    /// <summary>First in the object, set off by the same white space as what is first now.</summary>
+    private static (int At, int Length, string Insert) Insertion(byte[] text, int start, string entry, bool isEmpty)
+    {
+        var end = start;
+        while (end < text.Length && text[end] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n')
+        {
+            end++;
+        }
+
+        var space = end == start ? " " : Encoding.UTF8.GetString(text, start, end - start);
+        return isEmpty ? (start, 0, " " + entry + (end == start ? " " : string.Empty)) : (start, 0, space + entry + ",");
+    }
+
+    /// <summary>The name a file and the protocol use for a severity; null is <c>off</c>.</summary>
+    public static string NameOf(DiagnosticSeverity? severity) => severity switch
+    {
+        DiagnosticSeverity.Error => "error",
+        DiagnosticSeverity.Warning => "warning",
+        DiagnosticSeverity.Information => "information",
+        DiagnosticSeverity.Hint => "hint",
+        _ => "off",
+    };
+
     public ImmutableArray<Diagnostic> Apply(ImmutableArray<Diagnostic> found)
     {
         if (_rules.IsEmpty)
@@ -129,7 +240,8 @@ public sealed class RuleConfiguration
         return null;
     }
 
-    private static bool TryReadSeverity(string value, out DiagnosticSeverity? severity)
+    /// <summary>The reverse of <see cref="NameOf"/>, in any case.</summary>
+    public static bool TryReadSeverity(string value, out DiagnosticSeverity? severity)
     {
         (var known, severity) = value.ToUpperInvariant() switch
         {
@@ -143,6 +255,17 @@ public sealed class RuleConfiguration
         return known;
     }
 }
+
+/// <summary>Which file gives a rule its severity.</summary>
+public enum RuleOrigin
+{
+    Default,
+    Personal,
+    Project,
+}
+
+/// <summary>A rule as it applies to one document; a null severity is off.</summary>
+public sealed record RuleState(RuleDescriptor Rule, DiagnosticSeverity? Severity, RuleOrigin Origin);
 
 /// <summary>
 /// The configuration that applies to a document in an editor: the personal file (<c>rules.json</c>), overridden by the
@@ -166,10 +289,68 @@ public sealed class RuleSettings(string? personalPath, Action<string>? log = nul
     public RuleConfiguration For(string documentUri)
     {
         var personal = _personal?.Current ?? RuleConfiguration.Default;
-        return ProjectFileFor(documentUri) is { } file
-            ? personal.OverriddenBy(_projects.GetOrAdd(file, path => Watch(path, log, time)).Current)
-            : personal;
+        return ProjectSettingsFor(documentUri) is { } project ? personal.OverriddenBy(project) : personal;
     }
+
+    /// <summary>Every rule as it applies to the document, and which file decides that.</summary>
+    public ImmutableArray<RuleState> Describe(string documentUri)
+    {
+        var personal = _personal?.Current ?? RuleConfiguration.Default;
+        var project = ProjectSettingsFor(documentUri) ?? RuleConfiguration.Default;
+        return
+        [
+            .. RuleCatalogue.All.Select(rule =>
+                project.TryGetSeverity(rule.Id, out var severity) ? new RuleState(rule, severity, RuleOrigin.Project)
+                : personal.TryGetSeverity(rule.Id, out severity) ? new RuleState(rule, severity, RuleOrigin.Personal)
+                : new RuleState(rule, rule.DefaultSeverity, RuleOrigin.Default)),
+        ];
+    }
+
+    /// <summary>Changes a rule in the personal file, in effect from the next analysis on. Never touches a project file.</summary>
+    /// <returns>Why nothing was changed, or null.</returns>
+    public string? Set(string documentUri, string rule, DiagnosticSeverity? severity)
+    {
+        if (_personal is null || personalPath is null)
+        {
+            return "there is no personal rules file";
+        }
+
+        if (!RuleConfiguration.ConfigurableRules.Contains(rule))
+        {
+            return "this rule cannot be changed";
+        }
+
+        if (ProjectSettingsFor(documentUri) is { } project && project.TryGetSeverity(rule, out _))
+        {
+            return $"this script's project decides about the rule, in {RuleConfiguration.ProjectFileName}";
+        }
+
+        var name = Path.GetFileName(personalPath);
+        try
+        {
+            var exists = File.Exists(personalPath);
+            var path = (exists ? File.ResolveLinkTarget(personalPath, returnFinalTarget: true)?.FullName : null) ?? personalPath; // replace the file, not a link to it
+            var text = RuleConfiguration.Set(exists ? File.ReadAllText(path) : null, rule, severity);
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+            var draft = path + ".new";
+            File.WriteAllText(draft, text);
+            File.Move(draft, path, overwrite: true); // in one step: a crash leaves the old file or the new one
+        }
+        catch (JsonException)
+        {
+            return $"{name} has a mistake in it; correct it first";
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return $"{name} could not be written ({exception.GetType().Name})";
+        }
+
+        _personal.Reload();
+        return null;
+    }
+
+    private RuleConfiguration? ProjectSettingsFor(string documentUri) =>
+        ProjectFileFor(documentUri) is { } file ? _projects.GetOrAdd(file, path => Watch(path, log, time)).Current : null;
 
     private string? ProjectFileFor(string documentUri)
     {

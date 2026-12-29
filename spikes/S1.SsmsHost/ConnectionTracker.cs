@@ -29,6 +29,9 @@ internal static class ConnectionTracker
     private static EnvDTE.WindowEvents? _windowEvents; // must stay referenced or the COM event sink is collected
     private static bool _reportedUnavailable;
 
+    /// <summary>Another window became active, tool windows included. UI thread.</summary>
+    public static event Action? WindowActivated;
+
     public static void Initialize(EnvDTE.DTE dte, Microsoft.VisualStudio.Threading.JoinableTaskFactory joinableTaskFactory)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
@@ -55,6 +58,7 @@ internal static class ConnectionTracker
     private static void RefreshActive()
     {
         ThreadHelper.ThrowIfNotOnUIThread();
+        WindowActivated?.Invoke();
         Environments.EnvironmentTracker.Update();
         if (ActiveDocumentUri() is { } uri && EngineHost.IsCreated)
         {
@@ -139,6 +143,27 @@ internal static class ConnectionTracker
         catch (ArgumentException)
         {
             return null;
+        }
+    }
+
+    /// <summary>Brings the document with this URI to the front.</summary>
+    internal static void Activate(string uri)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        foreach (EnvDTE.Document document in _dte?.Documents ?? (System.Collections.IEnumerable)Array.Empty<EnvDTE.Document>())
+        {
+            try
+            {
+                if (Uri.TryCreate(document.FullName, UriKind.Absolute, out var path) && path.AbsoluteUri == uri)
+                {
+                    document.Activate();
+                    return;
+                }
+            }
+            catch (ArgumentException)
+            {
+                // a document without a name is not the one
+            }
         }
     }
 

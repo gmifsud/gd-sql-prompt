@@ -77,6 +77,31 @@ public sealed class EngineConnectionTests : IDisposable
     }
 
     [Fact]
+    public async Task Rules_AreExplained_AndTurningOneOffClearsItsFindings()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        _text = "DELETE FROM dbo.Orders;\nUPDATE dbo.Orders SET Status = 1;";
+        _engine.Open(Uri, Capture);
+        Assert.Equal(["SQLC0301", "SQLC0302"], Next().Diagnostics.Select(d => d.Code));
+
+        var delete = Assert.Single(await _engine.GetRulesAsync(Uri, ct), r => r.Id == "SQLC0301");
+        Assert.Equal(("warning", "warning", "default", true), (delete.Severity, delete.DefaultSeverity, delete.SetBy, delete.CanChange));
+        Assert.NotEmpty(delete.Title);
+        Assert.Contains("WHERE", delete.Rationale, StringComparison.Ordinal);
+
+        Assert.Null(await _engine.SetRuleAsync(Uri, "SQLC0301", "off", ct));
+        var published = Next(); // without an edit, for the version that is open
+        Assert.Equal((1, "SQLC0302"), (published.Version, Assert.Single(published.Diagnostics).Code));
+        Assert.Equal(1, published.Tag); // still mapped to the text it was computed for
+        Assert.Contains("n=1 ", _engine.Status, StringComparison.Ordinal); // not a round trip
+        delete = Assert.Single(await _engine.GetRulesAsync(Uri, ct), r => r.Id == "SQLC0301");
+        Assert.Equal(("off", "personal"), (delete.Severity, delete.SetBy));
+
+        Assert.NotNull(await _engine.SetRuleAsync(Uri, "SQLC0001", "off", ct)); // a syntax error stands
+        Assert.NotNull(await _engine.SetRuleAsync(Uri, "SQLC0301", "loud", ct));
+    }
+
+    [Fact]
     public void QueryConnections_NeverPrintThePassword_AndAChangedPasswordIsAChange()
     {
         var first = new EngineQueryConnection("srv", "db", "sql", true, false, "alice", "pa55-one");
@@ -509,8 +534,7 @@ public sealed class EngineConnectionTests : IDisposable
         _engine.Change(Uri); // still waiting for its debounce
         Assert.True(_engine.Rename(Uri, Renamed));
 
-        var published = Next();
-        Assert.Equal((Renamed, "SQLC0001"), (published.Uri, Assert.Single(published.Diagnostics).Code));
+        Assert.Equal("SQLC0001", Assert.Single(Next(p => p.Uri == Renamed).Diagnostics).Code);
         await WaitForStatusAsync("unsupported one/Shop", Renamed); // came along
         Assert.StartsWith("no-connection", await _engine.GetCatalogueStatusAsync(Uri, ct), StringComparison.Ordinal);
 
@@ -518,11 +542,28 @@ public sealed class EngineConnectionTests : IDisposable
         await WaitForStatusAsync("unsupported two/Shop", Renamed);
         _text = "SELECT 2";
         _engine.Change(Renamed);
-        Assert.Empty(Next().Diagnostics);
+        Next(p => p.Uri == Renamed && p.Diagnostics.Count == 0);
 
         _text = "SELECT 'the original, opened again";
         _engine.Open(Uri, Capture);
-        Assert.Equal(Uri, Next().Uri);
+        Next(p => p.Uri == Uri && p.Diagnostics.Count == 1);
+    }
+
+    [Fact]
+    public void AChangedConnection_IsAnsweredAgain_WithoutAnEdit()
+    {
+        _text = "SELECT 'oops";
+        _engine.Open(Uri, Capture);
+        var first = Next();
+
+        _engine.SetConnection(Uri, new EngineQueryConnection("one", "Shop", "sql", true, true)); // so does a catalogue that has loaded
+        var again = Next();
+        Assert.Equal((first.Version, first.Tag, 1), (again.Version, again.Tag, again.Diagnostics.Count));
+
+        _text = "SELECT 'fixed'";
+        _engine.Change(Uri);
+        var fixedOne = Next();
+        Assert.Equal((2, 0), (fixedOne.Version, fixedOne.Diagnostics.Count));
     }
 
     [Fact]
@@ -617,6 +658,18 @@ public sealed class EngineConnectionTests : IDisposable
         catch (IOException)
         {
             // the engine may still be closing the file; the temp folder is the OS's to clean
+        }
+    }
+
+    /// <summary>The next answer that fits: a new connection brings an extra one, unless a newer analysis overtakes it.</summary>
+    private PublishedDiagnostics Next(Func<PublishedDiagnostics, bool> fits)
+    {
+        while (true)
+        {
+            if (Next() is var published && fits(published))
+            {
+                return published;
+            }
         }
     }
 

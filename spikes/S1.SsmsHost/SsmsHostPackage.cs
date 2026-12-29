@@ -20,6 +20,7 @@ namespace SqlCompanion.Spikes.S1;
 [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
 [Guid(PackageGuidString)]
 [ProvideMenuResource("Menus.ctmenu", 3)] // bumped so SSMS re-merges menus and default key bindings
+[ProvideToolWindow(typeof(Analysis.AnalysisWindow), Style = VsDockStyle.Tabbed, Window = EnvDTE.Constants.vsWindowKindOutput)]
 [ProvideAutoLoad(VSConstants.UICONTEXT.ShellInitialized_string, PackageAutoLoadFlags.BackgroundLoad)]
 public sealed class SsmsHostPackage : AsyncPackage
 {
@@ -34,6 +35,7 @@ public sealed class SsmsHostPackage : AsyncPackage
     private const int PickColumnsCommandId = 0x0104;
     private const int HistoryCommandId = 0x0105;
     private const int EnvironmentCommandId = 0x0106;
+    private const int AnalysisCommandId = 0x0107;
 
     private string _hostDescription = "(not captured)";
     private CompletionModeController? _modeController;
@@ -79,6 +81,7 @@ public sealed class SsmsHostPackage : AsyncPackage
             commands.AddCommand(new MenuCommand(OnPickColumns, new CommandID(CommandSet, PickColumnsCommandId)));
             commands.AddCommand(new MenuCommand(OnHistory, new CommandID(CommandSet, HistoryCommandId)));
             commands.AddCommand(new MenuCommand(OnSetEnvironment, new CommandID(CommandSet, EnvironmentCommandId)));
+            commands.AddCommand(new MenuCommand(OnAnalysis, new CommandID(CommandSet, AnalysisCommandId)));
             SpikeLog.Info($"Commands registered: Tools > SQL Companion: S1 diagnostics / completion mode (current: {CompletionModeSettings.Mode}) / format SQL.");
         }
         else
@@ -287,6 +290,39 @@ public sealed class SsmsHostPackage : AsyncPackage
             if (!ok)
             {
                 VsShellUtilities.ShowMessageBox(this, message, "SQL Companion - SQL history", OLEMSGICON.OLEMSGICON_INFO, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
+            }
+        });
+    }
+
+    /// <summary>SSMS asks for this when it restores the panel at start-up, so that it need not wait for it.</summary>
+    public override IVsAsyncToolWindowFactory? GetAsyncToolWindowFactory(Guid toolWindowType) =>
+        toolWindowType == typeof(Analysis.AnalysisWindow).GUID ? this : base.GetAsyncToolWindowFactory(toolWindowType);
+
+    protected override string? GetToolWindowTitle(Type toolWindowType, int id) =>
+        toolWindowType == typeof(Analysis.AnalysisWindow) ? "SQL Companion - Analysis" : base.GetToolWindowTitle(toolWindowType, id);
+
+    /// <summary>Analysis panel (ANA-010): the active query window's findings, with reasons and rule settings.</summary>
+    private void OnAnalysis(object sender, EventArgs e)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        _ = JoinableTaskFactory.RunAsync(async () =>
+        {
+            string message;
+            try
+            {
+                var window = await ShowToolWindowAsync(typeof(Analysis.AnalysisWindow), 0, create: true, DisposalToken);
+                message = window?.Frame is null ? "the window could not be created" : string.Empty;
+            }
+            catch (Exception exception) when (exception is not (OutOfMemoryException or OperationCanceledException))
+            {
+                message = $"{exception.GetType().Name}: {exception.Message}";
+            }
+
+            await JoinableTaskFactory.SwitchToMainThreadAsync();
+            SpikeLog.Info($"Analysis panel: {(message.Length == 0 ? "shown" : message)}.");
+            if (message.Length > 0)
+            {
+                VsShellUtilities.ShowMessageBox(this, message, "SQL Companion - analysis panel", OLEMSGICON.OLEMSGICON_INFO, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
             }
         });
     }

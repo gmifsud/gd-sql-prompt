@@ -102,7 +102,7 @@ public sealed partial class EngineConnection
 {
     public async Task<EngineHistoryResults> SearchHistoryAsync(string query, CancellationToken cancellationToken)
     {
-        var (result, problem) = await InvokeHistoryAsync("search", new { query }, cancellationToken).ConfigureAwait(false);
+        var (result, problem) = await InvokeExtensionAsync("sqlwc/history/search", new { query }, cancellationToken).ConfigureAwait(false);
         return result is JObject found
             ? new EngineHistoryResults(
                 (found["entries"] as JArray ?? new JArray()).Select(e => new EngineHistoryEntry(e)).ToList(),
@@ -115,27 +115,28 @@ public sealed partial class EngineConnection
     /// <summary>A window's versions, newest first; empty when unavailable.</summary>
     public async Task<IReadOnlyList<EngineHistoryVersion>> GetHistoryVersionsAsync(long tabId, CancellationToken cancellationToken)
     {
-        var (result, _) = await InvokeHistoryAsync("versions", new { tabId }, cancellationToken).ConfigureAwait(false);
+        var (result, _) = await InvokeExtensionAsync("sqlwc/history/versions", new { tabId }, cancellationToken).ConfigureAwait(false);
         return (result as JArray ?? new JArray()).Select(v => new EngineHistoryVersion(v)).ToList();
     }
 
     /// <summary>A version's complete text; null when it is gone or unavailable.</summary>
     public async Task<string?> GetHistoryTextAsync(long versionId, CancellationToken cancellationToken)
     {
-        var (result, _) = await InvokeHistoryAsync("text", new { versionId }, cancellationToken).ConfigureAwait(false);
+        var (result, _) = await InvokeExtensionAsync("sqlwc/history/text", new { versionId }, cancellationToken).ConfigureAwait(false);
         return (result as JObject)?.Value<string>("text");
     }
 
     /// <summary>Deletes a window's history, or all of it for null.</summary>
     public async Task<bool> DeleteHistoryAsync(long? tabId, CancellationToken cancellationToken)
     {
-        var (result, _) = await InvokeHistoryAsync("delete", new { tabId, all = tabId is null }, cancellationToken).ConfigureAwait(false);
+        var (result, _) = await InvokeExtensionAsync("sqlwc/history/delete", new { tabId, all = tabId is null }, cancellationToken).ConfigureAwait(false);
         return result is JValue { Value: true };
     }
 
-    private async Task<(JToken? Result, string? Problem)> InvokeHistoryAsync(string method, object parameters, CancellationToken cancellationToken)
+    /// <summary>One of our own requests, and in words why it has no result.</summary>
+    private async Task<(JToken? Result, string? Problem)> InvokeExtensionAsync(string method, object parameters, CancellationToken cancellationToken)
     {
-        EnsureStarted(); // history can be the first thing asked for
+        EnsureStarted(); // this can be the first thing asked for
         JsonRpc? rpc;
         Task ready;
         lock (_gate)
@@ -151,7 +152,7 @@ public sealed partial class EngineConnection
         try
         {
             await ready.ConfigureAwait(false);
-            return (await rpc.InvokeWithParameterObjectAsync<JToken>("sqlwc/history/" + method, parameters, cancellationToken).ConfigureAwait(false), null);
+            return (await rpc.InvokeWithParameterObjectAsync<JToken>(method, parameters, cancellationToken).ConfigureAwait(false), null);
         }
         catch (OperationCanceledException)
         {

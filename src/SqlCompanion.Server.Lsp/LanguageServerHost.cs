@@ -55,7 +55,8 @@ public static class LanguageServerHost
             new WildcardExpansionService(connections),
             new ColumnPickerService(connections),
             usage,
-            history);
+            history,
+            rules);
 
         var rpc = new JsonRpc(new HeaderDelimitedMessageHandler(sending, receiving, CreateFormatter()))
         {

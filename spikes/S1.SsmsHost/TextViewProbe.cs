@@ -58,12 +58,18 @@ internal sealed class TextViewProbe : IWpfTextViewCreationListener
             textView.Caret.PositionChanged += OnCaret;
             buffer.Changed += OnChanged;
             var tracked = contentType.IsOfType("SQL") && TrackDocument(buffer, document);
+            if (tracked)
+            {
+                Analysis.QueryFindings.Of(buffer).AddView(textView);
+            }
+
             textView.Closed += (_, _) =>
             {
                 textView.Caret.PositionChanged -= OnCaret;
                 buffer.Changed -= OnChanged;
                 if (tracked)
                 {
+                    Analysis.QueryFindings.Of(buffer).RemoveView(textView);
                     UntrackDocument(buffer);
                 }
 
@@ -114,6 +120,7 @@ internal sealed class TextViewProbe : IWpfTextViewCreationListener
             document.FileActionOccurred += state.OnFileAction;
         }
 
+        Analysis.QueryFindings.Opened(uri, buffer);
         EngineHost.Engine.Open(uri, () =>
         {
             var snapshot = buffer.CurrentSnapshot;
@@ -136,9 +143,15 @@ internal sealed class TextViewProbe : IWpfTextViewCreationListener
         }
 
         buffer.Properties[EngineHost.DocumentUriKey] = path.AbsoluteUri;
-        if (!EngineHost.Engine.Rename(old, path.AbsoluteUri))
+        var isFree = Analysis.QueryFindings.Renamed(old, path.AbsoluteUri);
+        if (!isFree || !EngineHost.Engine.Rename(old, path.AbsoluteUri))
         {
             buffer.Properties[EngineHost.DocumentUriKey] = old;
+            if (isFree)
+            {
+                Analysis.QueryFindings.Renamed(path.AbsoluteUri, old);
+            }
+
             SpikeLog.Info("Engine: a renamed window keeps its old name; the new one is already open.");
             return;
         }
@@ -162,6 +175,7 @@ internal sealed class TextViewProbe : IWpfTextViewCreationListener
         {
             buffer.Changed -= state.OnChanged;
             EngineHost.Engine.Close(uri);
+            Analysis.QueryFindings.Closed(uri);
             buffer.Properties.RemoveProperty(EngineHost.DocumentUriKey);
             SpikeLog.Info($"Engine closed {uri}.");
         }

@@ -198,6 +198,15 @@ internal sealed class WatchedSettingsFile<T>
         }
     }
 
+    /// <summary>We changed the file ourselves: reads it at the next use, whatever its time stamp says.</summary>
+    public void Reload()
+    {
+        lock (_gate)
+        {
+            (_checked, _stamp) = (DateTimeOffset.MinValue, DateTime.MinValue);
+        }
+    }
+
     private T Read()
     {
         var name = Path.GetFileName(_path);

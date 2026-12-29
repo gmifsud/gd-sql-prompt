@@ -1350,12 +1350,15 @@ public sealed partial class EngineConnection : IDisposable
                 return; // superseded by a newer version already published
             }
 
-            lock (_gate)
+            if (roundTripMs is { } elapsed)
             {
-                _roundTripsMs.Add(roundTripMs);
-                if (_roundTripsMs.Count > 2000)
+                lock (_gate)
                 {
-                    _roundTripsMs.RemoveRange(0, 1000);
+                    _roundTripsMs.Add(elapsed);
+                    if (_roundTripsMs.Count > 2000)
+                    {
+                        _roundTripsMs.RemoveRange(0, 1000);
+                    }
                 }
             }
         }
@@ -1388,6 +1391,7 @@ public sealed partial class EngineConnection : IDisposable
         private readonly Dictionary<int, (object? Tag, long SentTimestamp)> _pending = new();
         private int _version;
         private int _lastPublished;
+        private object? _lastTag;
 
         public OpenDocument(string uri, Func<DocumentText> currentText)
         {
@@ -1425,14 +1429,23 @@ public sealed partial class EngineConnection : IDisposable
             }
         }
 
-        /// <summary>Accepts results for <paramref name="version"/> unless a newer version was already published.</summary>
-        public bool TryComplete(int version, out object? tag, out double roundTripMs)
+        /// <summary>
+        /// Accepts results for <paramref name="version"/> unless a newer version was already published. The same version can
+        /// come again: the engine answers anew when a catalogue has loaded, or the connection or a rule has changed. Only
+        /// its first answer has a round-trip time.
+        /// </summary>
+        public bool TryComplete(int version, out object? tag, out double? roundTripMs)
         {
             lock (_gate)
             {
-                tag = null;
-                roundTripMs = 0;
-                if (version <= _lastPublished || !_pending.TryGetValue(version, out var sent))
+                tag = _lastTag;
+                roundTripMs = null;
+                if (version == _lastPublished)
+                {
+                    return true;
+                }
+
+                if (version < _lastPublished || !_pending.TryGetValue(version, out var sent))
                 {
                     return false;
                 }
@@ -1443,7 +1456,7 @@ public sealed partial class EngineConnection : IDisposable
                     _pending.Remove(stale);
                 }
 
-                tag = sent.Tag;
+                tag = _lastTag = sent.Tag;
                 roundTripMs = (Stopwatch.GetTimestamp() - sent.SentTimestamp) * 1000.0 / Stopwatch.Frequency;
                 return true;
             }

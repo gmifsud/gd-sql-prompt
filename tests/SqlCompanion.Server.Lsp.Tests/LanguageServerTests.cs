@@ -106,6 +106,27 @@ public sealed class LanguageServerTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task ChangingARule_PublishesEveryOpenDocumentAgain()
+    {
+        await InitializeAsync();
+        const string Other = "file:///other.sql";
+        await OpenAsync("DELETE FROM dbo.Orders;", version: 1);
+        await _sink.NextAsync(Ct);
+        await _client.NotifyWithParameterObjectAsync("textDocument/didOpen", new { textDocument = new { uri = Other, languageId = "sql", version = 5, text = "DELETE FROM dbo.Lines;" } });
+        await _sink.NextAsync(Ct);
+
+        var result = await _client.InvokeWithParameterObjectAsync<LspSetRuleResult>("sqlwc/setRule", new { textDocument = new { uri = Uri }, rule = "SQLC0301", severity = "error" }, Ct);
+        Assert.Null(result.Problem);
+        PublishDiagnosticsParams[] again = [await _sink.NextAsync(Ct), await _sink.NextAsync(Ct)];
+        Assert.Equal([(Other, 5), (Uri, 1)], again.Select(p => (p.Uri, p.Version ?? 0)).OrderByDescending(p => p.Item2));
+        Assert.All(again, p => Assert.Equal(1, Assert.Single(p.Diagnostics).Severity));
+
+        var rules = await _client.InvokeWithParameterObjectAsync<IReadOnlyList<LspRule>>("sqlwc/rules", new { textDocument = new { uri = Uri } }, Ct);
+        Assert.Equal(("error", "warning", "personal"), rules.Where(r => r.Id == "SQLC0301").Select(r => (r.Severity, r.DefaultSeverity, r.SetBy)).Single());
+        Assert.False(rules.Single(r => r.Id == "SQLC0001").IsConfigurable);
+    }
+
+    [Fact]
     public async Task Completion_ReturnsKeywordsAtCaret()
     {
         await InitializeAsync();
