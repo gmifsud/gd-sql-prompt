@@ -18,7 +18,7 @@ public sealed class RuleCatalogueTests : IDisposable
     [Fact]
     public void EveryRuleIsExplained_Once()
     {
-        var ids = new[] { typeof(SyntaxDiagnosticIds), typeof(ResolutionDiagnosticIds), typeof(QueryRiskDiagnosticIds), typeof(SuppressionDiagnosticIds) }
+        var ids = new[] { typeof(SyntaxDiagnosticIds), typeof(ResolutionDiagnosticIds), typeof(QueryRiskDiagnosticIds), typeof(SuppressionDiagnosticIds), typeof(UnusedDeclarationDiagnosticIds) }
             .SelectMany(t => t.GetFields().Select(f => (string)f.GetRawConstantValue()!));
         Assert.Equal(ids.Order(StringComparer.Ordinal), RuleCatalogue.All.Select(r => r.Id));
         Assert.All(RuleCatalogue.All, r => Assert.True(r.Title.Length > 0 && !r.Title.EndsWith('.') && r.Rationale.EndsWith('.')));
@@ -34,9 +34,12 @@ public sealed class RuleCatalogueTests : IDisposable
     [InlineData("DELETE FROM dbo.T;", "SQLC0301")]
     [InlineData("UPDATE dbo.T SET a = 1;", "SQLC0302")]
     [InlineData("SELECT 1 FROM t WHERE a = NULL", "SQLC0303")]
+    [InlineData("DECLARE @a int;", "SQLC0501")]
+    [InlineData("CREATE PROCEDURE p @a int AS SELECT 1;", "SQLC0502")]
+    [InlineData("DECLARE @a int; SET @a = 1;", "SQLC0503")]
     public async Task TheDefaultSeverity_IsTheOneReported(string sql, string id)
     {
-        var service = new CompositeDiagnosticService(new SyntaxDiagnosticService(), new QueryRiskDiagnosticService());
+        var service = new CompositeDiagnosticService(new SyntaxDiagnosticService(), new QueryRiskDiagnosticService(), new UnusedDeclarationDiagnosticService());
         var found = Assert.Single(await service.GetDiagnosticsAsync(new DocumentSnapshot("a.sql", 1, sql), TestContext.Current.CancellationToken));
         Assert.Equal((id, RuleCatalogue.All.Single(r => r.Id == id).DefaultSeverity), (found.Id, found.Severity));
     }

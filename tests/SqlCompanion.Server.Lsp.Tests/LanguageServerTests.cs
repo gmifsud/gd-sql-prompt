@@ -202,6 +202,14 @@ public sealed class LanguageServerTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task UnusedDeclarations_ArePublished_WithoutAFix()
+    {
+        await InitializeAsync();
+        await OpenAsync("CREATE PROCEDURE dbo.p @a int AS\nDECLARE @b int;", version: 1);
+        Assert.Equal([("SQLC0502", 3, 0), ("SQLC0501", 3, 1)], (await _sink.NextAsync(Ct)).Diagnostics.Select(d => (d.Code, (int)d.Severity, d.Range.Start.Line)));
+    }
+
+    [Fact]
     public async Task QuickFixes_AreAnnounced_OfferedOneByOne_AndTogetherOnRequest()
     {
         await InitializeAsync();

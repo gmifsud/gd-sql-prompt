@@ -26,7 +26,10 @@ public sealed class RuleConfiguration
         QueryRiskDiagnosticIds.UnfilteredDelete,
         QueryRiskDiagnosticIds.UnfilteredUpdate,
         QueryRiskDiagnosticIds.NullComparison,
-        SuppressionDiagnosticIds.InvalidSuppression);
+        SuppressionDiagnosticIds.InvalidSuppression,
+        UnusedDeclarationDiagnosticIds.UnusedVariable,
+        UnusedDeclarationDiagnosticIds.UnusedParameter,
+        UnusedDeclarationDiagnosticIds.ValueNeverRead);
 
     private static readonly JsonDocumentOptions JsonOptions = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
 

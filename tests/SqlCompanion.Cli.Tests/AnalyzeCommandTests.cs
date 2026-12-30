@@ -26,6 +26,18 @@ public sealed class AnalyzeCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task UnusedDeclarations_AreInformation_UnlessTheProjectSaysOtherwise()
+    {
+        Write("a.sql", "DECLARE @a int;");
+        var (exit, output) = await RunAsync("analyze", ".");
+        Assert.Equal(0, exit);
+        Assert.EndsWith("a.sql(1,9): info SQLC0501: Variable '@a' is never used.", output.TrimEnd(), StringComparison.Ordinal);
+
+        Write("sqlcompanion.json", """{ "rules": { "SQLC0501": "error" } }""");
+        Assert.Equal(1, (await RunAsync("analyze", ".")).Exit);
+    }
+
+    [Fact]
     public async Task AProjectSuppressionWithoutAReason_StopsTheRun()
     {
         Write("sqlcompanion.json", """{ "suppressions": [ { "rule": "SQLC0301", "files": "*.sql" } ] }""");

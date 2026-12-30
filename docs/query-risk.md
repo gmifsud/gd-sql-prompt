@@ -56,8 +56,8 @@ unknown is never reported. The analysis is therefore sound for "always true" and
 ```
 
 Severities: `error`, `warning`, `information`, `hint`, `off`. Comments and trailing commas are accepted.
-Configurable rules: `SQLC0201`–`0203` ([resolution](diagnostics.md)), `SQLC0301`–`0303` and `SQLC0401`
-([suppression without effect](suppressions.md)). Syntax errors
+Configurable rules: `SQLC0201`–`0203` ([resolution](diagnostics.md)), `SQLC0301`–`0303`, `SQLC0401`
+([suppression without effect](suppressions.md)) and `SQLC0501`–`0503` ([unused declarations](unused-declarations.md)). Syntax errors
 (`SQLC00xx`, `SQLC01xx`) cannot be changed: the text does not parse, whatever a file says.
 
 | File | Applies to | Read by |

@@ -140,6 +140,23 @@ public sealed class ParserTests
             root.ChildNodes().Select(n => n.Kind));
     }
 
+    [Theory]
+    [InlineData("CREATE FUNCTION f (@a int) RETURNS int BEGIN RETURN @a END", "BlockStatement")]
+    [InlineData("CREATE FUNCTION f () RETURNS int WITH EXECUTE AS CALLER BEGIN RETURN 1 END", "BlockStatement")]
+    [InlineData("CREATE FUNCTION f () RETURNS @t TABLE (x int) BEGIN RETURN END", "BlockStatement")]
+    [InlineData("CREATE FUNCTION f () RETURNS TABLE RETURN SELECT 1 AS x", "SimpleStatement SelectStatement")]
+    [InlineData("CREATE FUNCTION f () RETURNS TABLE RETURN (SELECT 1 AS x)", "SimpleStatement")]
+    [InlineData("CREATE FUNCTION f () RETURNS int AS BEGIN RETURN 1 END", "BlockStatement")]
+    [InlineData("CREATE PROCEDURE p @a AS int AS SELECT 1", "SelectStatement")]
+    [InlineData("CREATE PROCEDURE p @a sysname = @@SERVERNAME AS SELECT 1", "SelectStatement")]
+    [InlineData("CREATE PROCEDURE p @a AS sysname = @@SERVERNAME, @b AS int AS SELECT 1", "SelectStatement")]
+    public void AModulesBody_StartsBehindItsHeader(string sql, string body)
+    {
+        var module = SyntaxTree.Parse(sql).Root.DescendantNodes().Single(n => n.Kind == SyntaxKind.CreateModuleStatement);
+        Assert.Equal("ModuleHeader " + body, string.Join(' ', module.ChildNodes().Select(n => n.Kind)));
+        Assert.Equal(sql, module.ToFullString());
+    }
+
     [Fact]
     public void ModuleBody_RunsToEndOfBatch()
     {

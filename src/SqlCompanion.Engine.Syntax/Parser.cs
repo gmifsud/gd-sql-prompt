@@ -654,21 +654,29 @@ internal sealed class Parser
             || IsWord(kind, "VIEW") || IsWord(kind, "TRIGGER");
     }
 
-    /// <summary>Procedures, functions, views and triggers: header up to <c>AS</c>, then statements to the end of the batch.</summary>
+    /// <summary>Procedures, functions, views and triggers: header up to <c>AS</c>, then statements to the end of the batch. A function may leave <c>AS</c> out.</summary>
     private void ParseModule()
     {
         Start(SyntaxKind.CreateModuleStatement);
         Start(SyntaxKind.ModuleHeader);
+        var returns = false;
         while (!AtEnd && !IsBatchSeparatorAt(_position))
         {
+            if (returns && (At("BEGIN") || At("RETURN")))
+            {
+                break;
+            }
+
+            returns |= At("RETURNS");
             if (At(SyntaxKind.OpenParenToken))
             {
                 ParseParenthesized();
                 continue;
             }
 
+            // Not the AS of "@p AS int", but the one after "@p sysname = @@SERVERNAME".
             if (At("AS") && Previous is { } previous
-                && previous.Kind != SyntaxKind.VariableToken && !IsWord(previous, "EXECUTE") && !IsWord(previous, "EXEC"))
+                && (previous.Kind != SyntaxKind.VariableToken || TokenAt(_position - 2).Kind == SyntaxKind.EqualsToken) && !IsWord(previous, "EXECUTE") && !IsWord(previous, "EXEC"))
             {
                 Bump();
                 break;

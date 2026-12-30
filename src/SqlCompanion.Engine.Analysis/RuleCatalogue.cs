@@ -45,5 +45,11 @@ public static class RuleCatalogue
             "NULL means unknown, so comparing with it is neither true nor false, and a condition keeps only what is true: this one never matches. Write IS NULL or IS NOT NULL."),
         new(SuppressionDiagnosticIds.InvalidSuppression, nameof(SuppressionDiagnosticIds.InvalidSuppression), "Suppression without effect", DiagnosticSeverity.Warning,
             "A suppression counts only with a rule that can be suppressed and a reason, so that whoever reads the script next knows why the finding is accepted: -- sqlwc-ignore SQLC0301: reason. Until then the finding stays."),
+        new(UnusedDeclarationDiagnosticIds.UnusedVariable, nameof(UnusedDeclarationDiagnosticIds.UnusedVariable), "Unused variable", DiagnosticSeverity.Information,
+            "Nothing in the batch refers to this variable. Either it is left over and can go, or the statement that should use it is missing or uses another one."),
+        new(UnusedDeclarationDiagnosticIds.UnusedParameter, nameof(UnusedDeclarationDiagnosticIds.UnusedParameter), "Unused parameter", DiagnosticSeverity.Information,
+            "Callers can pass a value, but the body ignores it: a filter they rely on may be missing. Before removing the parameter, check who passes it, because their calls would fail."),
+        new(UnusedDeclarationDiagnosticIds.ValueNeverRead, nameof(UnusedDeclarationDiagnosticIds.ValueNeverRead), "Value that nothing reads", DiagnosticSeverity.Information,
+            "The variable is assigned, but no statement in the batch reads it. Often a check is missing, such as the one of a procedure's return code; otherwise the assignment is work for nothing."),
     ];
 }

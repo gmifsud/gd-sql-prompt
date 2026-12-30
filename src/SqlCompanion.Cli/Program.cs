@@ -83,7 +83,7 @@ analyzeCommand.SetAction(async (parseResult, cancellationToken) =>
     }
 
     // Only files that travel with the scripts count here: a personal rules.json would make a build depend on who runs it.
-    var service = new SuppressingDiagnosticService(new CompositeDiagnosticService(new SyntaxDiagnosticService(), new QueryRiskDiagnosticService()));
+    var service = new SuppressingDiagnosticService(new CompositeDiagnosticService(new SyntaxDiagnosticService(), new QueryRiskDiagnosticService(), new UnusedDeclarationDiagnosticService()));
     var configurations = new RuleConfigurationFiles(parseResult.GetValue(analyzeConfig));
     var sarif = new SarifLog(Environment.CurrentDirectory);
     var hasErrors = false;
