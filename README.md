@@ -18,7 +18,7 @@ A T-SQL developer productivity platform — schema-aware completion, formatting,
 | LSP server (stdio) | initialise / sync / diagnostics / completion / formatting / shutdown |
 | CLI | `lex`, `analyze`, `format` |
 | Formatter | v0.1: clause layout, lists, predicates, CASE, control flow; casing of keywords, functions, types and names; 4 profiles; verify-or-refuse ([design](docs/formatter.md)) |
-| Analysis | Syntax, unresolved names, query risk; severities per project and personal ([rules](docs/query-risk.md)); panel in SSMS ([design](docs/analysis-panel.md)) |
+| Analysis | Syntax, unresolved names, query risk; severities per project and personal ([rules](docs/query-risk.md)); panel in SSMS ([design](docs/analysis-panel.md)); SARIF for CI ([design](docs/sarif.md)) |
 | Completion | Keywords, variables, and — with a connection — schemas, tables, views, routines and in-scope columns ([metadata](docs/metadata.md)) |
 | Metadata | SQL Server provider + connection-scoped catalogue cache; integration-tested on SQL Server 2025 ([design](docs/metadata.md)) |
 | Spike S1 (SSMS) | **Complete** — clean on SSMS 22; first surface is the SSMS adapter, SSMS 22+ ([evidence](docs/spikes/S1-ssms-host.md), [ADR-0005](docs/adr/0005-first-product-surface.md)) |
@@ -79,6 +79,8 @@ dotnet run --project src/SqlCompanion.Cli -- analyze "D:\scripts\**\*.sql"
 dotnet run --project src/SqlCompanion.Cli -- analyze D:\scripts
 # Rule severities come from the nearest sqlcompanion.json above each script, or one file for all (docs/query-risk.md)
 dotnet run --project src/SqlCompanion.Cli -- analyze --config rules.json D:\scripts
+# Also as SARIF 2.1.0 for code scanning; run it from the root of the repository (docs/sarif.md)
+dotnet run --project src/SqlCompanion.Cli -- analyze --sarif sqlwc.sarif sql
 
 # Format: print to stdout, or check / rewrite in place (encoding and BOM preserved)
 dotnet run --project src/SqlCompanion.Cli -- format query.sql
@@ -99,6 +101,6 @@ dotnet run -c Release --project spikes/S2.ParserRecovery -- D:\my-scripts artifa
 dotnet run -c Release --project spikes/S3.Metadata -- --server "(local)\SQL2025" --trust-server-certificate --all
 ```
 
-`sqlwc` exit codes: `0` success · `1` SQL errors reported (`analyze`) or files need formatting (`format --check`) · `2` invalid input (a path or pattern matched no file, a file could not be read, or a rule configuration has a mistake in it) · `3` the formatter's safety check left a file unchanged (a formatter bug; please report it).
+`sqlwc` exit codes: `0` success · `1` SQL errors reported (`analyze`) or files need formatting (`format --check`) · `2` invalid input (a path or pattern matched no file, a file could not be read, the SARIF log could not be written, or a rule configuration has a mistake in it) · `3` the formatter's safety check left a file unchanged (a formatter bug; please report it).
 
 The language server (`sqlwc-lsp`) speaks LSP over stdio and can be attached to any LSP client.

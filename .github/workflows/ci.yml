@@ -28,6 +28,15 @@ jobs:
       - run: dotnet test -c Release --no-build
       - name: Analyse corpus (clean fixtures must report no errors)
         run: dotnet run -c Release --no-build --project src/SqlCompanion.Cli -- analyze tests/Corpus/acceptance/A-schema-aware-completion.sql tests/Corpus/lexical/procedure.sql tests/Corpus/lexical/literals.sql
+      # The validator exits with 0 whatever it finds, so its report is read instead.
+      - name: SARIF log of the corpus is valid, also for GitHub code scanning (ANA-011)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          dotnet run -c Release --no-build --project src/SqlCompanion.Cli -- analyze --sarif "$RUNNER_TEMP/corpus.sarif" tests/Corpus || test $? -eq 1
+          dotnet tool install Sarif.Multitool --version 5.10.0 --tool-path "$RUNNER_TEMP/multitool"
+          "$RUNNER_TEMP/multitool/sarif" validate "$RUNNER_TEMP/corpus.sarif" --rule-kind "Sarif;Ghas" --output "$RUNNER_TEMP/validation.sarif" | tee "$RUNNER_TEMP/validation.txt"
+          jq -e '[.runs[0].results[]? | select(.level == "error")] == []' "$RUNNER_TEMP/validation.sarif"
 
   # Metadata provider against a real SQL Server (Phase 2). The password only protects a throwaway container.
   sqlserver-integration:

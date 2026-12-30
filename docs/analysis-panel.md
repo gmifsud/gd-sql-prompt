@@ -32,7 +32,7 @@ old one in one step.
 
 | Part | Role |
 |---|---|
-| `RuleCatalogue` (engine) | Title, default severity and rationale of every rule: one source for all hosts, and for SARIF's rule metadata (ANA-011) |
+| `RuleCatalogue` (engine) | Title, default severity and rationale of every rule: one source for all hosts, and for the rules in a [SARIF log](sarif.md) |
 | `sqlwc/rules`, `sqlwc/setRule` (protocol) | Rules as they apply to a document, and who decides; change one, then every open document is analysed again |
 | `QueryFindings` (extension) | A window's findings as spans that follow edits. They belong to the text buffer; squiggles and panel both read them |
 | `FindingList` (extension) | Order, summary and which row stays selected; free of SSMS types, so CI tests it |

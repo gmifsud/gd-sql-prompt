@@ -6,7 +6,7 @@ using SqlCompanion.Engine.Formatting;
 using SqlCompanion.Engine.Syntax;
 
 // Exit codes: 0 = success, 1 = SQL errors reported / files need formatting (--check),
-// 2 = invalid input (no matching or unreadable files), 3 = a file was left unformatted by the formatter's safety check.
+// 2 = invalid input (no matching or unreadable files, a SARIF file that cannot be written), 3 = a file was left unformatted by the formatter's safety check.
 const int ExitInputError = 2;
 const int ExitFormatterSkipped = 3;
 
@@ -50,15 +50,27 @@ var analyzeConfig = new Option<string>("--config")
 {
     Description = $"Rule configuration file for every input. Default: the nearest {RuleConfiguration.ProjectFileName} at or above each file.",
 };
+var analyzeSarif = new Option<string>("--sarif")
+{
+    Description = "Also write the diagnostics to this file (*.sarif or *.sarif.json) as SARIF 2.1.0, for CI systems. Paths in it are relative to the current directory.",
+};
 var analyzeCommand = new Command(
     "analyze",
     "Report diagnostics in MSBuild canonical format. Exit code 1 if any error is found, 2 if an input matches no file or a rule configuration is invalid.")
 {
     analyzeFiles,
     analyzeConfig,
+    analyzeSarif,
 };
 analyzeCommand.SetAction(async (parseResult, cancellationToken) =>
 {
+    // Before anything can fail: a run that stops must not leave the last run's findings for CI to publish as this one's.
+    var sarifFile = parseResult.GetValue(analyzeSarif);
+    if (sarifFile is not null && !TryClearLog(sarifFile))
+    {
+        return ExitInputError;
+    }
+
     var inputs = InputFiles.Expand(parseResult.GetValue(analyzeFiles)!, Environment.CurrentDirectory);
     foreach (var input in inputs.Unmatched)
     {
@@ -73,6 +85,7 @@ analyzeCommand.SetAction(async (parseResult, cancellationToken) =>
     // Only files that travel with the scripts count here: a personal rules.json would make a build depend on who runs it.
     var service = new CompositeDiagnosticService(new SyntaxDiagnosticService(), new QueryRiskDiagnosticService());
     var configurations = new RuleConfigurationFiles(parseResult.GetValue(analyzeConfig));
+    var sarif = new SarifLog(Environment.CurrentDirectory);
     var hasErrors = false;
 
     foreach (var file in inputs.Files)
@@ -91,6 +104,7 @@ analyzeCommand.SetAction(async (parseResult, cancellationToken) =>
         var snapshot = new DocumentSnapshot(new Uri(file).AbsoluteUri, 0, text);
         var diagnostics = configuration.Apply(await service.GetDiagnosticsAsync(snapshot, cancellationToken).ConfigureAwait(false));
         var lines = new LineMap(text);
+        sarif.Add(file, lines, diagnostics);
 
         foreach (var d in diagnostics)
         {
@@ -104,6 +118,11 @@ analyzeCommand.SetAction(async (parseResult, cancellationToken) =>
             Console.WriteLine($"{file}({p.Line + 1},{p.Character + 1}): {severity} {d.Id}: {d.Message}");
             hasErrors |= d.Severity == DiagnosticSeverity.Error;
         }
+    }
+
+    if (sarifFile is not null && !TryWriteLog(sarifFile, sarif))
+    {
+        return ExitInputError;
     }
 
     return hasErrors ? 1 : 0;
@@ -209,6 +228,39 @@ static bool TryRead(string path, out string text)
     {
         Console.Error.WriteLine($"sqlwc: cannot read '{path}': {exception.Message}");
         text = string.Empty;
+        return false;
+    }
+}
+
+static bool TryClearLog(string path)
+{
+    if (!SarifLog.IsLogName(path))
+    {
+        Console.Error.WriteLine($"sqlwc: '{path}': --sarif needs a file name that ends in .sarif or .sarif.json.");
+        return false;
+    }
+
+    return TryUseLog(path, File.Delete);
+}
+
+static bool TryWriteLog(string path, SarifLog log) => TryUseLog(path, file =>
+{
+    using var stream = File.Create(file);
+    log.Write(stream);
+});
+
+static bool TryUseLog(string path, Action<string> use)
+{
+    try
+    {
+        var file = Path.GetFullPath(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        use(file);
+        return true;
+    }
+    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"sqlwc: cannot write '{path}': {exception.Message}");
         return false;
     }
 }

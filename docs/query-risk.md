@@ -76,7 +76,7 @@ The two readers treat mistakes differently, on purpose:
   `--config <file>` uses one file for every script.
 
 `sqlwc analyze` prints `information` and `hint` as `info`, and exits with 1 only for errors: set a rule to `error` to
-fail a build on it.
+fail a build on it. For CI services, `--sarif` writes the same findings as a [SARIF log](sarif.md).
 
 ## Evidence (2026-12-26)
 
@@ -95,5 +95,4 @@ intent, so such projects should lower it in `sqlcompanion.json`.
 ## Next
 
 - Inline suppressions with a reason (ANA-008), for one deliberate statement in a file.
-- SARIF output (ANA-011).
 - `MERGE` with an unconditional `NOT MATCHED BY SOURCE THEN DELETE`.
