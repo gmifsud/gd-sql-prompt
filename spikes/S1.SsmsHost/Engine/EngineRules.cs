@@ -22,6 +22,7 @@ public sealed class EngineRule
         Severity = rule.Value<string>("severity") ?? string.Empty;
         DefaultSeverity = rule.Value<string>("defaultSeverity") ?? string.Empty;
         SetBy = rule.Value<string>("setBy") ?? string.Empty;
+        CanSuppress = rule.Value<bool>("canSuppress");
     }
 
     public string Id { get; }
@@ -40,11 +41,40 @@ public sealed class EngineRule
     /// <summary><c>default</c>, <c>personal</c> or <c>project</c>.</summary>
     public string SetBy { get; }
 
+    /// <summary>A comment in the script can accept one finding of this rule (ANA-008).</summary>
+    public bool CanSuppress { get; }
+
     /// <summary>A project's file wins over the personal one, so changing the rule here would do nothing.</summary>
     public bool CanChange => IsConfigurable && SetBy != "project";
 }
 
-/// <content>Rules (ANA-007, ANA-010).</content>
+/// <summary>A comment to insert, and where in it the reason is typed; or why there is none.</summary>
+public sealed class EngineSuppression
+{
+    internal EngineSuppression(object? tag, int start, string text, int caret)
+    {
+        Tag = tag;
+        Start = start;
+        Text = text;
+        Caret = caret;
+    }
+
+    internal EngineSuppression(string problem) => Problem = problem;
+
+    /// <summary>The snapshot <see cref="Start"/> is an offset in.</summary>
+    public object? Tag { get; }
+
+    public int Start { get; }
+
+    public string Text { get; } = string.Empty;
+
+    /// <summary>Offset in <see cref="Text"/>.</summary>
+    public int Caret { get; }
+
+    public string? Problem { get; }
+}
+
+/// <content>Rules and suppressions (ANA-007, ANA-008, ANA-010).</content>
 public sealed partial class EngineConnection
 {
     /// <summary>Every rule as it applies to the document; empty when the engine is unavailable.</summary>
@@ -60,5 +90,40 @@ public sealed partial class EngineConnection
     {
         var (result, problem) = await InvokeExtensionAsync("sqlwc/setRule", new { textDocument = new { uri }, rule, severity }, cancellationToken).ConfigureAwait(false);
         return result is JObject answer ? answer.Value<string>("problem") : problem ?? "the engine gave no answer";
+    }
+
+    /// <summary>
+    /// The comment that suppresses a rule for the statement at <paramref name="offset"/> in <paramref name="text"/>, the exact
+    /// editor snapshot, which is sent first.
+    /// </summary>
+    public async Task<EngineSuppression> SuppressAsync(string uri, DocumentText text, int offset, string rule, CancellationToken cancellationToken)
+    {
+        OpenDocument? document;
+        lock (_gate)
+        {
+            _documents.TryGetValue(uri, out document);
+        }
+
+        if (document is null)
+        {
+            return new EngineSuppression("the document is not tracked");
+        }
+
+        document.Debounce?.Change(Timeout.Infinite, Timeout.Infinite);
+        await SendChangeAsync(document, text).ConfigureAwait(false);
+
+        var lineStarts = LineStarts(text.Text);
+        var (result, problem) = await InvokeExtensionAsync("sqlwc/suppress", new { textDocument = new { uri }, position = Position(lineStarts, offset), rule }, cancellationToken).ConfigureAwait(false);
+        if (result is not JObject edit)
+        {
+            return new EngineSuppression(problem ?? "there is no statement to suppress it for");
+        }
+
+        var start = Offset(lineStarts, text.Text.Length, edit["position"]);
+        var newText = edit.Value<string>("newText") ?? string.Empty;
+        var caret = edit.Value<int>("caret");
+        return start < 0 || caret < 0 || caret > newText.Length
+            ? new EngineSuppression("the engine returned a place outside the document")
+            : new EngineSuppression(text.Tag, start, newText, caret);
     }
 }

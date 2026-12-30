@@ -76,7 +76,7 @@ Branch selected by ADR-0005: **3a (accepted 2026-11-03)**; 3b moves to Phase 4.
 
 ### Phase 4 — Credible SQL Prompt alternative
 
-CMP P1 · FMT P1 + repository configuration · ANA P1 + quick fixes + suppressions · REF-001–007 with REF-011/012 · NAV P1 · second surface.
+CMP P1 · FMT P1 + repository configuration · ANA P1 + quick fixes + suppressions ([delivered](suppressions.md)) · REF-001–007 with REF-011/012 · NAV P1 · second surface.
 
 ### Phase 5 — Advanced
 

@@ -78,4 +78,5 @@ know them and leaves the property out. Whether the task adds them has not been t
 ## Next
 
 - `informationUri` and `helpUri`, once the documentation has a public address.
-- Suppressions (ANA-008) map to SARIF's `suppressions`.
+- [Suppressed](suppressions.md) findings with SARIF's `suppressions` property, once a service is known to honour it. Until then
+  they are left out.

@@ -1,5 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.FileSystemGlobbing" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\SqlCompanion.Engine.Syntax\SqlCompanion.Engine.Syntax.csproj" />
     <ProjectReference Include="..\SqlCompanion.Engine.Binding\SqlCompanion.Engine.Binding.csproj" />
   </ItemGroup>

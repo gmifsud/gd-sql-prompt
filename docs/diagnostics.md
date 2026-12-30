@@ -97,7 +97,6 @@ waited for the next edit.)
 
 - `INSERT` column lists and `MERGE` clauses for `SQLC0203`; `APPLY` bodies once the binder gives them their preceding sources.
 - `EXEC` procedure names and scalar function names.
-- Suppressions (ANA-008).
 
 ## Syntax errors (ANA-001)
 

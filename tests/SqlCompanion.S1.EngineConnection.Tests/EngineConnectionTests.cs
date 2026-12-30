@@ -102,6 +102,27 @@ public sealed class EngineConnectionTests : IDisposable
     }
 
     [Fact]
+    public async Task Suppress_AnswersForTheTextOnScreen_AndTheReasonClearsTheFinding()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        _text = "DELETE FROM dbo.Orders;";
+        _engine.Open(Uri, Capture);
+        Assert.Single(Next().Diagnostics);
+        Assert.True(Assert.Single(await _engine.GetRulesAsync(Uri, ct), r => r.Id == "SQLC0301").CanSuppress);
+
+        _text = "SELECT 1;\r\n" + _text; // typed since, and not sent yet
+        var text = Capture();
+        var comment = await _engine.SuppressAsync(Uri, text, 11, "SQLC0301", ct);
+        Assert.Equal((null, text.Tag, 11, "-- sqlwc-ignore SQLC0301: \r\n", 26), (comment.Problem, comment.Tag, comment.Start, comment.Text, comment.Caret));
+        Assert.Single(Next().Diagnostics);
+
+        _text = _text.Insert(comment.Start, comment.Text.Insert(comment.Caret, "emptied before every load"));
+        Assert.NotNull((await _engine.SuppressAsync(Uri, Capture(), 0, "SQLC0001", ct)).Problem); // sends the text, offers nothing
+        Assert.Empty(Next().Diagnostics);
+        Assert.NotNull((await _engine.SuppressAsync("file:///closed.sql", Capture(), 0, "SQLC0301", ct)).Problem);
+    }
+
+    [Fact]
     public void QueryConnections_NeverPrintThePassword_AndAChangedPasswordIsAChange()
     {
         var first = new EngineQueryConnection("srv", "db", "sql", true, false, "alice", "pa55-one");

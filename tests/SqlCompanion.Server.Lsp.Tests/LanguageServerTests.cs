@@ -124,6 +124,23 @@ public sealed class LanguageServerTests : IAsyncDisposable
         var rules = await _client.InvokeWithParameterObjectAsync<IReadOnlyList<LspRule>>("sqlwc/rules", new { textDocument = new { uri = Uri } }, Ct);
         Assert.Equal(("error", "warning", "personal"), rules.Where(r => r.Id == "SQLC0301").Select(r => (r.Severity, r.DefaultSeverity, r.SetBy)).Single());
         Assert.False(rules.Single(r => r.Id == "SQLC0001").IsConfigurable);
+        Assert.Equal((false, true, false), (rules.Single(r => r.Id == "SQLC0001").CanSuppress, rules.Single(r => r.Id == "SQLC0301").CanSuppress, rules.Single(r => r.Id == "SQLC0401").CanSuppress));
+    }
+
+    [Fact]
+    public async Task Suppress_ReturnsTheComment_AndASuppressedFindingIsNotPublished()
+    {
+        await InitializeAsync();
+        await OpenAsync("SELECT 1;\n  DELETE FROM dbo.T;", version: 1);
+        var finding = Assert.Single((await _sink.NextAsync(Ct)).Diagnostics);
+
+        Task<LspSuppression?> Suppress(string rule) => _client.InvokeWithParameterObjectAsync<LspSuppression?>(
+            "sqlwc/suppress", new { textDocument = new { uri = Uri }, position = finding.Range.Start, rule }, Ct);
+        Assert.Equal(new LspSuppression(new LspPosition(1, 2), "-- sqlwc-ignore SQLC0301: \n  ", 26), await Suppress("SQLC0301"));
+        Assert.Null(await Suppress("SQLC0101"));
+
+        await OpenAsync("SELECT 1;\n  -- sqlwc-ignore SQLC0301: emptied before every load\n  DELETE FROM dbo.T;", version: 2);
+        Assert.Empty((await _sink.NextAsync(Ct)).Diagnostics);
     }
 
     [Fact]

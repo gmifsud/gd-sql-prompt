@@ -17,7 +17,7 @@ public sealed class RuleConfigurationTests : IDisposable
     [Fact]
     public void EveryRuleOfAConfigurableServiceIsListed()
     {
-        var ids = new[] { typeof(ResolutionDiagnosticIds), typeof(QueryRiskDiagnosticIds) }
+        var ids = new[] { typeof(ResolutionDiagnosticIds), typeof(QueryRiskDiagnosticIds), typeof(SuppressionDiagnosticIds) }
             .SelectMany(t => t.GetFields().Select(f => (string)f.GetRawConstantValue()!));
         Assert.Equal(ids.Order(StringComparer.Ordinal), RuleConfiguration.ConfigurableRules.Order(StringComparer.Ordinal));
     }
@@ -118,7 +118,7 @@ public sealed class RuleConfigurationTests : IDisposable
     private static DiagnosticSeverity? SeverityUnder(RuleConfiguration configuration, string id = "SQLC0301")
     {
         ImmutableArray<Diagnostic> found = [new Diagnostic(id, DiagnosticSeverity.Warning, TextSpan.FromBounds(0, 1), "m")];
-        return configuration.Apply(found) is [var only] ? only.Severity : null;
+        return configuration.Apply(found, path: null) is [var only] ? only.Severity : null;
     }
 
     private RuleSettings Settings(string? personal) => new(personal, _log.Add, _time);

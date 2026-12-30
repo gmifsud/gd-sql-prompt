@@ -83,7 +83,7 @@ analyzeCommand.SetAction(async (parseResult, cancellationToken) =>
     }
 
     // Only files that travel with the scripts count here: a personal rules.json would make a build depend on who runs it.
-    var service = new CompositeDiagnosticService(new SyntaxDiagnosticService(), new QueryRiskDiagnosticService());
+    var service = new SuppressingDiagnosticService(new CompositeDiagnosticService(new SyntaxDiagnosticService(), new QueryRiskDiagnosticService()));
     var configurations = new RuleConfigurationFiles(parseResult.GetValue(analyzeConfig));
     var sarif = new SarifLog(Environment.CurrentDirectory);
     var hasErrors = false;
@@ -102,7 +102,7 @@ analyzeCommand.SetAction(async (parseResult, cancellationToken) =>
         }
 
         var snapshot = new DocumentSnapshot(new Uri(file).AbsoluteUri, 0, text);
-        var diagnostics = configuration.Apply(await service.GetDiagnosticsAsync(snapshot, cancellationToken).ConfigureAwait(false));
+        var diagnostics = configuration.Apply(await service.GetDiagnosticsAsync(snapshot, cancellationToken).ConfigureAwait(false), file);
         var lines = new LineMap(text);
         sarif.Add(file, lines, diagnostics);
 

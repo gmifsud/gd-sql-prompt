@@ -10,6 +10,7 @@ namespace SqlCompanion.Engine.Analysis;
 /// <summary>
 /// ANA-007: which rules run and how severe they are. The file is JSON, <c>{ "rules": { "SQLC0301": "error" } }</c>;
 /// values are <c>error</c>, <c>warning</c>, <c>information</c>, <c>hint</c> and <c>off</c>. See <c>docs/query-risk.md</c>.
+/// A project's file can also suppress rules for some of its scripts (ANA-008, <see cref="ProjectSuppression"/>).
 /// </summary>
 public sealed class RuleConfiguration
 {
@@ -24,29 +25,35 @@ public sealed class RuleConfiguration
         ResolutionDiagnosticIds.UnresolvedUnqualifiedColumn,
         QueryRiskDiagnosticIds.UnfilteredDelete,
         QueryRiskDiagnosticIds.UnfilteredUpdate,
-        QueryRiskDiagnosticIds.NullComparison);
+        QueryRiskDiagnosticIds.NullComparison,
+        SuppressionDiagnosticIds.InvalidSuppression);
 
     private static readonly JsonDocumentOptions JsonOptions = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
 
     /// <summary>Severity by rule id; null is off.</summary>
     private readonly ImmutableDictionary<string, DiagnosticSeverity?> _rules;
 
-    private RuleConfiguration(ImmutableDictionary<string, DiagnosticSeverity?> rules, ImmutableArray<string> problems)
+    private readonly ImmutableArray<ProjectSuppression> _suppressions;
+
+    private RuleConfiguration(ImmutableDictionary<string, DiagnosticSeverity?> rules, ImmutableArray<ProjectSuppression> suppressions, ImmutableArray<string> problems)
     {
         _rules = rules;
+        _suppressions = suppressions;
         Problems = problems;
     }
 
     /// <summary>Every rule at its own severity.</summary>
     public static RuleConfiguration Default { get; } =
-        new(ImmutableDictionary.Create<string, DiagnosticSeverity?>(StringComparer.OrdinalIgnoreCase), []);
+        new(ImmutableDictionary.Create<string, DiagnosticSeverity?>(StringComparer.OrdinalIgnoreCase), [], []);
 
     /// <summary>Entries that were ignored, in words. The CLI refuses such a file: a misspelt rule must not pass a build.</summary>
     public ImmutableArray<string> Problems { get; }
 
     /// <summary>Reads a file; entries it cannot use are skipped and listed in <see cref="Problems"/>.</summary>
+    /// <param name="stream">The file.</param>
+    /// <param name="folder">Its folder, which the patterns of its suppressions start from; null for the personal file, which has none.</param>
     /// <exception cref="JsonException">The text is not a JSON object.</exception>
-    public static RuleConfiguration Parse(Stream stream)
+    public static RuleConfiguration Parse(Stream stream, string? folder = null)
     {
         using var json = JsonDocument.Parse(stream, JsonOptions);
         if (json.RootElement.ValueKind != JsonValueKind.Object)
@@ -54,18 +61,20 @@ public sealed class RuleConfiguration
             throw new JsonException("The file must contain a JSON object.");
         }
 
-        if (!json.RootElement.TryGetProperty("rules", out var section))
-        {
-            return Default;
-        }
+        var problems = ImmutableArray.CreateBuilder<string>();
+        var rules = json.RootElement.TryGetProperty("rules", out var section) ? ReadRules(section, problems) : Default._rules;
+        var suppressions = json.RootElement.TryGetProperty("suppressions", out section) ? ReadSuppressions(section, folder, problems) : [];
+        return new RuleConfiguration(rules, suppressions, problems.ToImmutable());
+    }
 
+    private static ImmutableDictionary<string, DiagnosticSeverity?> ReadRules(JsonElement section, ImmutableArray<string>.Builder problems)
+    {
         if (section.ValueKind != JsonValueKind.Object)
         {
             throw new JsonException("\"rules\" must be an object of rule ids and severities.");
         }
 
         var rules = Default._rules.ToBuilder();
-        var problems = ImmutableArray.CreateBuilder<string>();
         foreach (var entry in section.EnumerateObject())
         {
             if (!ConfigurableRules.Contains(entry.Name))
@@ -82,14 +91,46 @@ public sealed class RuleConfiguration
             }
         }
 
-        return new RuleConfiguration(rules.ToImmutable(), problems.ToImmutable());
+        return rules.ToImmutable();
+    }
+
+    private static ImmutableArray<ProjectSuppression> ReadSuppressions(JsonElement section, string? folder, ImmutableArray<string>.Builder problems)
+    {
+        if (section.ValueKind != JsonValueKind.Array)
+        {
+            throw new JsonException("\"suppressions\" must be a list.");
+        }
+
+        if (folder is null)
+        {
+            problems.Add($"\"suppressions\" belong in a project's {ProjectFileName}");
+            return [];
+        }
+
+        var suppressions = ImmutableArray.CreateBuilder<ProjectSuppression>();
+        foreach (var entry in section.EnumerateArray())
+        {
+            if (ProjectSuppression.TryCreate(Text("rule"), Text("files"), Text("reason"), folder, out var suppression) is { } problem)
+            {
+                problems.Add(problem);
+            }
+            else
+            {
+                suppressions.Add(suppression!);
+            }
+
+            string? Text(string name) =>
+                entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        }
+
+        return suppressions.ToImmutable();
     }
 
     /// <summary>These settings, with <paramref name="other"/> winning where both name a rule.</summary>
     public RuleConfiguration OverriddenBy(RuleConfiguration other)
     {
         ArgumentNullException.ThrowIfNull(other);
-        return new RuleConfiguration(_rules.SetItems(other._rules), Problems.AddRange(other.Problems));
+        return new RuleConfiguration(_rules.SetItems(other._rules), _suppressions.AddRange(other._suppressions), Problems.AddRange(other.Problems));
     }
 
     /// <summary>Whether this configuration names the rule, and the severity it gives it; null is off.</summary>
@@ -202,8 +243,16 @@ public sealed class RuleConfiguration
         _ => "off",
     };
 
-    public ImmutableArray<Diagnostic> Apply(ImmutableArray<Diagnostic> found)
+    /// <param name="found">What the rules found.</param>
+    /// <param name="path">The script; null for an unsaved one, which no project suppression covers.</param>
+    public ImmutableArray<Diagnostic> Apply(ImmutableArray<Diagnostic> found, string? path)
     {
+        if (path is not null && !_suppressions.IsEmpty && !found.IsEmpty)
+        {
+            var suppressed = _suppressions.Where(s => s.Covers(path)).Select(s => s.Rule).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            found = found.RemoveAll(d => suppressed.Contains(d.Id));
+        }
+
         if (_rules.IsEmpty)
         {
             return found;
@@ -279,7 +328,7 @@ public sealed class RuleSettings(string? personalPath, Action<string>? log = nul
     public static readonly TimeSpan RefreshInterval = WatchedSettingsFile<RuleConfiguration>.RefreshInterval;
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
-    private readonly WatchedSettingsFile<RuleConfiguration>? _personal = personalPath is null ? null : Watch(personalPath, log, time);
+    private readonly WatchedSettingsFile<RuleConfiguration>? _personal = personalPath is null ? null : Watch(personalPath, folder: null, log, time);
     private readonly ConcurrentDictionary<string, WatchedSettingsFile<RuleConfiguration>> _projects = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, (DateTimeOffset Checked, string? File)> _found = new(StringComparer.Ordinal);
 
@@ -350,11 +399,15 @@ public sealed class RuleSettings(string? personalPath, Action<string>? log = nul
     }
 
     private RuleConfiguration? ProjectSettingsFor(string documentUri) =>
-        ProjectFileFor(documentUri) is { } file ? _projects.GetOrAdd(file, path => Watch(path, log, time)).Current : null;
+        ProjectFileFor(documentUri) is { } file ? _projects.GetOrAdd(file, path => Watch(path, Path.GetDirectoryName(path), log, time)).Current : null;
+
+    /// <summary>The document's file, or null for a document that is not one.</summary>
+    internal static string? PathOf(string documentUri) =>
+        Uri.TryCreate(documentUri, UriKind.Absolute, out var uri) && uri.IsFile ? uri.LocalPath : null;
 
     private string? ProjectFileFor(string documentUri)
     {
-        if (!Uri.TryCreate(documentUri, UriKind.Absolute, out var uri) || !uri.IsFile || Path.GetDirectoryName(uri.LocalPath) is not { Length: > 0 } folder)
+        if (Path.GetDirectoryName(PathOf(documentUri)) is not { Length: > 0 } folder)
         {
             return null; // an unsaved buffer
         }
@@ -369,26 +422,26 @@ public sealed class RuleSettings(string? personalPath, Action<string>? log = nul
         return known.File;
     }
 
-    private static WatchedSettingsFile<RuleConfiguration> Watch(string path, Action<string>? log, TimeProvider? time) =>
+    private static WatchedSettingsFile<RuleConfiguration> Watch(string path, string? folder, Action<string>? log, TimeProvider? time) =>
         new(path, "Rules", RuleConfiguration.Default, stream =>
         {
-            var configuration = RuleConfiguration.Parse(stream);
+            var configuration = RuleConfiguration.Parse(stream, folder);
             if (!configuration.Problems.IsEmpty)
             {
-                log?.Invoke($"Rules: {configuration.Problems.Length} entries ignored in {Path.GetFileName(path)} (unknown rule or severity).");
+                log?.Invoke($"Rules: {configuration.Problems.Length} entries ignored in {Path.GetFileName(path)} (unknown rule or severity, or an incomplete suppression).");
             }
 
             return configuration;
         }, log, time);
 }
 
-/// <summary>Applies the document's rule configuration to another service's findings.</summary>
+/// <summary>Applies the document's rule configuration, its project's suppressions included, to another service's findings.</summary>
 public sealed class ConfiguredDiagnosticService(IDiagnosticService inner, Func<string, RuleConfiguration> configurationFor) : IDiagnosticService
 {
     public async ValueTask<ImmutableArray<Diagnostic>> GetDiagnosticsAsync(DocumentSnapshot document, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(document);
         var found = await inner.GetDiagnosticsAsync(document, cancellationToken).ConfigureAwait(false);
-        return found.IsEmpty ? found : configurationFor(document.Uri).Apply(found);
+        return found.IsEmpty ? found : configurationFor(document.Uri).Apply(found, RuleSettings.PathOf(document.Uri));
     }
 }

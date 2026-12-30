@@ -37,7 +37,7 @@ public sealed class RuleConfigurationFiles(string? explicitFile)
         try
         {
             using var stream = File.OpenRead(path);
-            var configuration = RuleConfiguration.Parse(stream);
+            var configuration = RuleConfiguration.Parse(stream, Path.GetDirectoryName(path));
             return configuration.Problems.IsEmpty ? (configuration, null) : (null, $"'{path}': {string.Join("; ", configuration.Problems)}.");
         }
         catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)

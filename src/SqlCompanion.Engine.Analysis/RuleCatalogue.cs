@@ -43,5 +43,7 @@ public static class RuleCatalogue
             "Every row of the table changes, and without an open transaction the old values are gone. If only some rows should change, add a WHERE clause; run it as a SELECT first to see which."),
         new(QueryRiskDiagnosticIds.NullComparison, nameof(QueryRiskDiagnosticIds.NullComparison), "Comparison with NULL", DiagnosticSeverity.Warning,
             "NULL means unknown, so comparing with it is neither true nor false, and a condition keeps only what is true: this one never matches. Write IS NULL or IS NOT NULL."),
+        new(SuppressionDiagnosticIds.InvalidSuppression, nameof(SuppressionDiagnosticIds.InvalidSuppression), "Suppression without effect", DiagnosticSeverity.Warning,
+            "A suppression counts only with a rule that can be suppressed and a reason, so that whoever reads the script next knows why the finding is accepted: -- sqlwc-ignore SQLC0301: reason. Until then the finding stays."),
     ];
 }

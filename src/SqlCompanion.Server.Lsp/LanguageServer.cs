@@ -7,6 +7,7 @@ using System.Text.Json;
 using SqlCompanion.Engine;
 using SqlCompanion.Engine.Analysis;
 using SqlCompanion.Engine.Binding;
+using SqlCompanion.Engine.Syntax;
 using SqlCompanion.History;
 using StreamJsonRpc;
 
@@ -180,7 +181,8 @@ public sealed class LanguageServer : IDisposable
         [
             .. rules.Describe(parameters.TextDocument.Uri).Select(s => new LspRule(
                 s.Rule.Id, s.Rule.Title, s.Rule.Rationale, s.Rule.IsConfigurable, RuleConfiguration.NameOf(s.Severity), RuleConfiguration.NameOf(s.Rule.DefaultSeverity),
-                s.Origin switch { RuleOrigin.Project => "project", RuleOrigin.Personal => "personal", _ => "default" })),
+                s.Origin switch { RuleOrigin.Project => "project", RuleOrigin.Personal => "personal", _ => "default" },
+                InlineSuppressions.CanSuppress(s.Rule.Id))),
         ];
     }
 
@@ -201,6 +203,22 @@ public sealed class LanguageServer : IDisposable
         }
 
         return new LspSetRuleResult(problem);
+    }
+
+    /// <summary>ANA-008: the comment that suppresses a rule for the statement at a position; null when there is nothing to suppress.</summary>
+    [JsonRpcMethod("sqlwc/suppress", UseSingleObjectParameterDeserialization = true)]
+    public LspSuppression? Suppress(SuppressParams parameters)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        if (!_documents.TryGet(parameters.TextDocument.Uri, out var snapshot))
+        {
+            return null;
+        }
+
+        var lines = new LineMap(snapshot.Text);
+        return InlineSuppressions.CommentFor(SyntaxTree.ParseShared(snapshot.Text), parameters.Rule ?? string.Empty, lines.GetOffset(ToLinePosition(parameters.Position))) is { } edit
+            ? new LspSuppression(ToLspRange(lines, new TextSpan(edit.Position, 0)).Start, edit.Text, edit.Caret)
+            : null;
     }
 
     [JsonRpcMethod("textDocument/completion", UseSingleObjectParameterDeserialization = true)]

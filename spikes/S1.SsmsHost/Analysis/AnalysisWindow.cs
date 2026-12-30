@@ -35,7 +35,7 @@ public sealed class AnalysisWindow : ToolWindowPane
 
 /// <summary>
 /// The findings of the active query window: rule, severity, place and message, with the reason for the selected one below.
-/// Enter or a double-click goes to the finding; the menus change how severe a rule is. It lists what the squiggles show and
+/// Enter or a double-click goes to the finding; the menus suppress it here or change how severe a rule is. It lists what the squiggles show and
 /// follows them, so it needs no refresh button. Nothing here reaches the log: messages quote names from the query.
 /// </summary>
 internal sealed class AnalysisPanel : UserControl
@@ -309,6 +309,13 @@ internal sealed class AnalysisPanel : UserControl
             goTo.FontWeight = FontWeights.Bold;
             goTo.Click += (_, _) => GoTo();
             menu.Items.Add(goTo);
+            if (rule.CanSuppress)
+            {
+                var suppress = Item("Suppress here, with a reason");
+                suppress.Click += (_, _) => Run(() => SuppressAsync(selected));
+                menu.Items.Add(suppress);
+            }
+
             menu.Items.Add(new Separator());
             var heading = Item(rule.CanChange ? $"Report {rule.Id} as (your rules.json, for all scripts)" : Origin(rule));
             heading.IsEnabled = false;
@@ -356,6 +363,49 @@ internal sealed class AnalysisPanel : UserControl
             : severity == "off" ? $"{rule.Id} is off in your rules.json. To turn it on again, use All rules."
             : $"{rule.Id}: {severity} in your rules.json.");
         await LoadRulesAsync();
+    }
+
+    /// <summary>ANA-008: writes the comment above the statement and puts the caret where the reason goes.</summary>
+    private async Task SuppressAsync(FindingRow row)
+    {
+        await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+        if (_uri is not { } uri || row.Source is not Finding finding || QueryFindings.At(uri) is not { View: { } view } findings)
+        {
+            return;
+        }
+
+        var buffer = findings.Buffer;
+        var snapshot = buffer.CurrentSnapshot;
+        EngineSuppression comment;
+        using (var timeout = new CancellationTokenSource(Timeout))
+        {
+            comment = await EngineHost.Engine.SuppressAsync(uri, new DocumentText(snapshot.GetText(), snapshot), finding.Span.GetStartPoint(snapshot).Position, row.Code, timeout.Token);
+        }
+
+        await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+        var problem = comment.Problem
+            ?? (!ReferenceEquals(buffer.CurrentSnapshot, snapshot) || !ReferenceEquals(comment.Tag, snapshot) ? "the query changed meanwhile; try again"
+            : buffer.IsReadOnly(comment.Start) ? "the query window is read-only (is a query running?)"
+            : null);
+        SpikeLog.Info($"Analysis panel: {row.Code} {(problem is null ? "suppression inserted" : "not suppressed, " + problem)}.");
+        if (problem is not null)
+        {
+            Note($"Not suppressed: {problem}.");
+            return;
+        }
+
+        buffer.Insert(comment.Start, comment.Text); // one undo step
+        Note("Type the reason: the finding goes once there is one.");
+        ConnectionTracker.Activate(uri);
+        var caret = new SnapshotPoint(buffer.CurrentSnapshot, comment.Start + comment.Caret);
+        if (view.BufferGraph.MapUpToBuffer(caret, PointTrackingMode.Positive, PositionAffinity.Predecessor, view.TextBuffer) is { } shown)
+        {
+            view.Selection.Clear();
+            view.Caret.MoveTo(shown);
+            view.Caret.EnsureVisible();
+        }
+
+        view.VisualElement.Focus();
     }
 
     private void GoTo()

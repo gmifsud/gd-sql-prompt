@@ -18,7 +18,7 @@ public sealed class RuleCatalogueTests : IDisposable
     [Fact]
     public void EveryRuleIsExplained_Once()
     {
-        var ids = new[] { typeof(SyntaxDiagnosticIds), typeof(ResolutionDiagnosticIds), typeof(QueryRiskDiagnosticIds) }
+        var ids = new[] { typeof(SyntaxDiagnosticIds), typeof(ResolutionDiagnosticIds), typeof(QueryRiskDiagnosticIds), typeof(SuppressionDiagnosticIds) }
             .SelectMany(t => t.GetFields().Select(f => (string)f.GetRawConstantValue()!));
         Assert.Equal(ids.Order(StringComparer.Ordinal), RuleCatalogue.All.Select(r => r.Id));
         Assert.All(RuleCatalogue.All, r => Assert.True(r.Title.Length > 0 && !r.Title.EndsWith('.') && r.Rationale.EndsWith('.')));

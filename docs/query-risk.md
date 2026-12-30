@@ -54,7 +54,8 @@ unknown is never reported. The analysis is therefore sound for "always true" and
 ```
 
 Severities: `error`, `warning`, `information`, `hint`, `off`. Comments and trailing commas are accepted.
-Configurable rules: `SQLC0201`–`0203` ([resolution](diagnostics.md)) and `SQLC0301`–`0303`. Syntax errors
+Configurable rules: `SQLC0201`–`0203` ([resolution](diagnostics.md)), `SQLC0301`–`0303` and `SQLC0401`
+([suppression without effect](suppressions.md)). Syntax errors
 (`SQLC00xx`, `SQLC01xx`) cannot be changed: the text does not parse, whatever a file says.
 
 | File | Applies to | Read by |
@@ -90,9 +91,8 @@ fail a build on it. For CI services, `--sarif` writes the same findings as a [SA
 | Cost | 0.4 ms per script on average, on the shared syntax tree |
 
 Most corpus findings are deliberate (test set-up, staging tables). That is the nature of the rule: it cannot see
-intent, so such projects should lower it in `sqlcompanion.json`.
+intent, so such statements should be [suppressed](suppressions.md) with a reason, one by one or by folder.
 
 ## Next
 
-- Inline suppressions with a reason (ANA-008), for one deliberate statement in a file.
 - `MERGE` with an unconditional `NOT MATCHED BY SOURCE THEN DELETE`.

@@ -42,8 +42,8 @@ public static class LanguageServerHost
     {
         var connections = new DocumentConnections(catalogueProvider, message => Console.Error.WriteLine(message), catalogueStore);
         var resolution = new ResolutionDiagnosticService(connections);
-        var diagnostics = new CompositeDiagnosticService(
-            new SyntaxDiagnosticService(), resolution, new QueryRiskDiagnosticService());
+        var diagnostics = new SuppressingDiagnosticService(new CompositeDiagnosticService(
+            new SyntaxDiagnosticService(), resolution, new QueryRiskDiagnosticService()));
         var server = new LanguageServer(
             new RankedCompletionService(
                 new SnippetCompletionService(new SchemaCompletionService(connections, relationships, aliases is null ? null : () => aliases.Current), snippets ?? new SnippetLibrary([])),

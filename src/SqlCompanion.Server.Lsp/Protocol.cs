@@ -157,10 +157,16 @@ public sealed record RulesParams(TextDocumentIdentifier TextDocument);
 /// A rule as it applies to the document. Severities are <c>error</c>, <c>warning</c>, <c>information</c>, <c>hint</c> and
 /// <c>off</c>; <c>SetBy</c> is <c>default</c>, <c>personal</c> or <c>project</c>.
 /// </summary>
-public sealed record LspRule(string Id, string Title, string Rationale, bool IsConfigurable, string Severity, string DefaultSeverity, string SetBy);
+public sealed record LspRule(string Id, string Title, string Rationale, bool IsConfigurable, string Severity, string DefaultSeverity, string SetBy, bool CanSuppress);
 
 /// <summary><c>sqlwc/setRule</c>: a rule's severity in the personal file.</summary>
 public sealed record SetRuleParams(TextDocumentIdentifier TextDocument, string Rule, string Severity);
+
+/// <summary><c>sqlwc/suppress</c>: the comment that accepts a rule's finding at a position (ANA-008).</summary>
+public sealed record SuppressParams(TextDocumentIdentifier TextDocument, LspPosition Position, string Rule);
+
+/// <summary>What to insert at <c>Position</c>; the reason is typed at offset <c>Caret</c> of <c>NewText</c>.</summary>
+public sealed record LspSuppression(LspPosition Position, string NewText, int Caret);
 
 /// <summary><c>Problem</c> says why nothing was changed; null when it was.</summary>
 public sealed record LspSetRuleResult(string? Problem);
