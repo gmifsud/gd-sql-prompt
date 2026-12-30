@@ -36,6 +36,7 @@ public sealed class SsmsHostPackage : AsyncPackage
     private const int HistoryCommandId = 0x0105;
     private const int EnvironmentCommandId = 0x0106;
     private const int AnalysisCommandId = 0x0107;
+    private const int FixCommandId = 0x0108;
 
     private string _hostDescription = "(not captured)";
     private CompletionModeController? _modeController;
@@ -82,6 +83,7 @@ public sealed class SsmsHostPackage : AsyncPackage
             commands.AddCommand(new MenuCommand(OnHistory, new CommandID(CommandSet, HistoryCommandId)));
             commands.AddCommand(new MenuCommand(OnSetEnvironment, new CommandID(CommandSet, EnvironmentCommandId)));
             commands.AddCommand(new MenuCommand(OnAnalysis, new CommandID(CommandSet, AnalysisCommandId)));
+            commands.AddCommand(new MenuCommand(OnFix, new CommandID(CommandSet, FixCommandId)));
             SpikeLog.Info($"Commands registered: Tools > SQL Companion: S1 diagnostics / completion mode (current: {CompletionModeSettings.Mode}) / format SQL.");
         }
         else
@@ -269,6 +271,27 @@ public sealed class SsmsHostPackage : AsyncPackage
             if (!ok)
             {
                 VsShellUtilities.ShowMessageBox(this, message, "SQL Companion - pick columns", OLEMSGICON.OLEMSGICON_INFO, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
+            }
+        });
+    }
+
+    /// <summary>Fix findings (ANA-009): every certain fix in the selection or the window, one undo step.</summary>
+    private void OnFix(object sender, EventArgs e)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        _ = JoinableTaskFactory.RunAsync(async () =>
+        {
+            var (ok, message) = await Analysis.FixCommand.RunAsync(this, JoinableTaskFactory);
+            await JoinableTaskFactory.SwitchToMainThreadAsync();
+            SpikeLog.Info(message); // name-free: counts and reasons only
+            if (GetService(typeof(EnvDTE.DTE)) is EnvDTE.DTE dte)
+            {
+                dte.StatusBar.Text = message;
+            }
+
+            if (!ok)
+            {
+                VsShellUtilities.ShowMessageBox(this, message, "SQL Companion - fix findings", OLEMSGICON.OLEMSGICON_INFO, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
             }
         });
     }

@@ -51,7 +51,11 @@ public sealed class SyntaxDiagnosticService : IDiagnosticService
             {
                 if (!open.TryPop(out _))
                 {
-                    unmatched.Add(new Diagnostic(SyntaxDiagnosticIds.UnexpectedCloseParen, DiagnosticSeverity.Error, token.Span, "This ')' has no matching '('."));
+                    unmatched.Add(new Diagnostic(SyntaxDiagnosticIds.UnexpectedCloseParen, DiagnosticSeverity.Error, token.Span, "This ')' has no matching '('.")
+                    {
+                        // Whether this one is too many or a '(' is missing cannot be known, so it is only offered.
+                        Fix = new DiagnosticFix("Remove this ')'", new TextEdit(token.Span, SeparatorFor(tree.Text, token.Span)), IsCertain: false),
+                    });
                 }
             }
             else if (open.Count > 0 && (token.Kind is SyntaxKind.SemicolonToken or SyntaxKind.EndOfFileToken || separators.Contains(token.Position)))
@@ -63,4 +67,10 @@ public sealed class SyntaxDiagnosticService : IDiagnosticService
 
         return unmatched;
     }
+
+    /// <summary>A space when the words around a removed character would otherwise become one.</summary>
+    private static string SeparatorFor(string text, TextSpan removed) =>
+        removed.Start > 0 && removed.End < text.Length && IsWordCharacter(text[removed.Start - 1]) && IsWordCharacter(text[removed.End]) ? " " : string.Empty;
+
+    private static bool IsWordCharacter(char c) => char.IsLetterOrDigit(c) || c is '_' or '@' or '#' or '$' or '\'' or '"' or '[' or ']';
 }

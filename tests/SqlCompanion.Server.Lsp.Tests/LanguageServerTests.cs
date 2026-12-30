@@ -69,7 +69,7 @@ public sealed class LanguageServerTests : IAsyncDisposable
         Assert.Equal(1, capabilities.GetProperty("textDocumentSync").GetInt32());
         Assert.True(capabilities.GetProperty("documentFormattingProvider").GetBoolean());
         Assert.Contains("@", capabilities.GetProperty("completionProvider").GetProperty("triggerCharacters").EnumerateArray().Select(e => e.GetString()));
-        Assert.Equal(["refactor.rewrite"], capabilities.GetProperty("codeActionProvider").GetProperty("codeActionKinds").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(["quickfix", "refactor.rewrite", "source.fixAll"], capabilities.GetProperty("codeActionProvider").GetProperty("codeActionKinds").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal(["(", ","], capabilities.GetProperty("signatureHelpProvider").GetProperty("triggerCharacters").EnumerateArray().Select(e => e.GetString()));
     }
 
@@ -199,6 +199,34 @@ public sealed class LanguageServerTests : IAsyncDisposable
         Assert.NotNull(Assert.Single(disabled).Disabled);
         Assert.Null(disabled[0].Edit);
         Assert.Empty(none);
+    }
+
+    [Fact]
+    public async Task QuickFixes_AreAnnounced_OfferedOneByOne_AndTogetherOnRequest()
+    {
+        await InitializeAsync();
+        await OpenAsync("SELECT 1 WHERE @a = NULL;\nSELECT 2 WHERE @b = NULL);", version: 1);
+        var published = (await _sink.NextAsync(Ct)).Diagnostics;
+        Assert.Equal(
+            [("SQLC0102", new LspDiagnosticFix("Remove this ')'", false)), ("SQLC0303", new LspDiagnosticFix("Use IS NULL", true)), ("SQLC0303", new LspDiagnosticFix("Use IS NULL", true))],
+            published.Select(d => (d.Code, d.Data!)));
+
+        Task<LspCodeAction[]> Actions(params string[] only) => _client.InvokeWithParameterObjectAsync<LspCodeAction[]>(
+            "textDocument/codeAction",
+            new { textDocument = new { uri = Uri }, range = new { start = new { line = 1, character = 0 }, end = new { line = 1, character = 26 } }, context = new { diagnostics = Array.Empty<object>(), only } },
+            Ct);
+
+        var single = await Actions("quickfix");
+        Assert.Equal([("Remove this ')'", false), ("Use IS NULL", true)], single.Select(a => (a.Title, a.IsPreferred)));
+        Assert.All(single, a => Assert.Equal("quickfix", a.Kind));
+        Assert.Equal(new LspTextEdit(new LspRange(new LspPosition(1, 18), new LspPosition(1, 19)), "IS"), Assert.Single(single[1].Edit!.Changes[Uri]));
+        Assert.Equal(published[2], Assert.Single(single[1].Diagnostics!));
+
+        var all = Assert.Single(await Actions("source")); // a kind includes the kinds below it
+        Assert.Equal(("Fix 1 finding", "source.fixAll"), (all.Title, all.Kind)); // the range, and certain fixes only
+        Assert.Single(all.Edit!.Changes[Uri]);
+        Assert.Equal(2, (await Actions()).Length); // unasked, a client gets no fix-all
+        Assert.Empty(await Actions("refactor"));
     }
 
     private Task<LspCodeAction[]> CodeActionsAsync(int line, int character) =>

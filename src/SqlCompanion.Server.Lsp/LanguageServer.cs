@@ -21,6 +21,8 @@ public sealed class LanguageServer : IDisposable
 {
     private const string DiagnosticSource = "sqlwc";
     private const string RefactorRewrite = "refactor.rewrite";
+    private const string QuickFix = "quickfix";
+    private const string FixAll = "source.fixAll";
 
     private readonly ICompletionService completion;
     private readonly IFormattingService formatting;
@@ -87,7 +89,7 @@ public sealed class LanguageServer : IDisposable
             completionProvider = new { triggerCharacters = new[] { "@", "." } },
             signatureHelpProvider = new { triggerCharacters = new[] { "(", "," }, retriggerCharacters = new[] { " " } },
             documentFormattingProvider = true,
-            codeActionProvider = new { codeActionKinds = new[] { RefactorRewrite } },
+            codeActionProvider = new { codeActionKinds = new[] { QuickFix, RefactorRewrite, FixAll } },
             documentRangeFormattingProvider = true,
         },
         serverInfo = new { name = "sqlwc-lsp", version = BuildVersion },
@@ -360,22 +362,61 @@ public sealed class LanguageServer : IDisposable
     }
 
     /// <summary>
-    /// CMP-010: one <c>refactor.rewrite</c> action expanding the wildcard at the caret (empty range) or every wildcard
-    /// in the range. Disabled, with the reason, when wildcards are there but none can be expanded exactly.
+    /// ANA-009: a <c>quickfix</c> for each finding in the range that has one, and, when asked for by name, one
+    /// <c>source.fixAll</c> action with every certain fix in the range. CMP-010: wildcard expansion.
     /// </summary>
     [JsonRpcMethod("textDocument/codeAction", UseSingleObjectParameterDeserialization = true)]
     public async Task<IReadOnlyList<LspCodeAction>> CodeActionAsync(CodeActionParams parameters, CancellationToken cancellationToken)
     {
-        var only = parameters.Context?.Only;
-        if (wildcards is null
-            || only is { Count: > 0 } && !only.Any(k => RefactorRewrite.StartsWith(k, StringComparison.Ordinal))
-            || !_documents.TryGet(parameters.TextDocument.Uri, out var snapshot))
+        if (!_documents.TryGet(parameters.TextDocument.Uri, out var snapshot))
         {
             return [];
         }
 
+        var only = parameters.Context?.Only ?? [];
+        bool IsWanted(string kind) => only.Any(k => kind == k || kind.StartsWith(k + ".", StringComparison.Ordinal));
         var lines = new LineMap(snapshot.Text);
         var span = TextSpan.FromBounds(lines.GetOffset(ToLinePosition(parameters.Range.Start)), lines.GetOffset(ToLinePosition(parameters.Range.End)));
+        var actions = new List<LspCodeAction>();
+        if (only.Count == 0 || IsWanted(QuickFix) || IsWanted(FixAll))
+        {
+            var found = await diagnostics.GetDiagnosticsAsync(snapshot, cancellationToken).ConfigureAwait(false);
+            if (only.Count == 0 || IsWanted(QuickFix))
+            {
+                actions.AddRange(QuickFixes.In(found, span).Select(d => FixAction(d.Fix!.Title, QuickFix, snapshot.Uri, lines, [d]) with { IsPreferred = d.Fix.IsCertain }));
+            }
+
+            if (IsWanted(FixAll) && QuickFixes.Together(found, span) is { IsEmpty: false } together)
+            {
+                actions.Add(FixAction(together.Length == 1 ? "Fix 1 finding" : $"Fix {together.Length} findings", FixAll, snapshot.Uri, lines, together));
+            }
+        }
+
+        if (only.Count == 0 || IsWanted(RefactorRewrite))
+        {
+            actions.AddRange(await ExpandWildcardsAsync(snapshot, lines, span, cancellationToken).ConfigureAwait(false));
+        }
+
+        return actions;
+    }
+
+    private static LspCodeAction FixAction(string title, string kind, string uri, LineMap lines, ImmutableArray<Diagnostic> fixedOnes) =>
+        new(title, kind, Changes(uri, lines, fixedOnes.Select(d => d.Fix!.Edit)), null) { Diagnostics = ToLspDiagnostics(lines, fixedOnes) };
+
+    private static LspWorkspaceEdit Changes(string uri, LineMap lines, IEnumerable<TextEdit> edits) =>
+        new(new Dictionary<string, IReadOnlyList<LspTextEdit>>(StringComparer.Ordinal) { [uri] = [.. edits.Select(e => new LspTextEdit(ToLspRange(lines, e.Span), e.NewText))] });
+
+    /// <summary>
+    /// CMP-010: one <c>refactor.rewrite</c> action expanding the wildcard at the caret (empty range) or every wildcard
+    /// in the range. Disabled, with the reason, when wildcards are there but none can be expanded exactly.
+    /// </summary>
+    private async Task<IReadOnlyList<LspCodeAction>> ExpandWildcardsAsync(DocumentSnapshot snapshot, LineMap lines, TextSpan span, CancellationToken cancellationToken)
+    {
+        if (wildcards is null)
+        {
+            return [];
+        }
+
         var result = await wildcards.ExpandAsync(snapshot, span, cancellationToken).ConfigureAwait(false);
         if (result.Wildcards == 0)
         {
@@ -395,11 +436,7 @@ public sealed class LanguageServer : IDisposable
             var (all, done) when all == done => $"Expand {done} wildcards ({result.Columns} columns)",
             var (all, done) => $"Expand {done} of {all} wildcards ({result.Columns} columns)",
         };
-        var edits = new Dictionary<string, IReadOnlyList<LspTextEdit>>(StringComparer.Ordinal)
-        {
-            [snapshot.Uri] = [.. result.Edits.Select(e => new LspTextEdit(ToLspRange(lines, e.Span), e.NewText))],
-        };
-        return [new LspCodeAction(title, RefactorRewrite, new LspWorkspaceEdit(edits), null, data)];
+        return [new LspCodeAction(title, RefactorRewrite, Changes(snapshot.Uri, lines, result.Edits), null, data)];
     }
 
     [JsonRpcMethod("textDocument/formatting", UseSingleObjectParameterDeserialization = true)]
@@ -488,7 +525,7 @@ public sealed class LanguageServer : IDisposable
             : Client.NotifyWithParameterObjectAsync("textDocument/publishDiagnostics", parameters);
 
     private static LspDiagnostic[] ToLspDiagnostics(LineMap lines, ImmutableArray<Diagnostic> found) =>
-        [.. found.Select(d => new LspDiagnostic(ToLspRange(lines, d.Span), (int)d.Severity, d.Id, DiagnosticSource, d.Message))];
+        [.. found.Select(d => new LspDiagnostic(ToLspRange(lines, d.Span), (int)d.Severity, d.Id, DiagnosticSource, d.Message, d.Fix is { } fix ? new LspDiagnosticFix(fix.Title, fix.IsCertain) : null))];
 
     private static LinePosition ToLinePosition(LspPosition position) => new(position.Line, position.Character);
 

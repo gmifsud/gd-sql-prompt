@@ -10,9 +10,11 @@ refresh button. The most severe come first, then the order of the script.
 |---|---|
 | Rule ID, severity, location | Columns, with the message. The lower part shows the selected finding's message in full |
 | Rationale | Lower part: why the rule matters and what to do, and which file gives it its severity |
-| Actions | *Go to* (also Enter or a double-click), *Suppress here* (context menu), *Rule severity…* (also the context menu), *All rules…* |
+| Actions | *Go to* (also Enter or a double-click), *Fix*, *Fix all*, *Suppress here* (context menu), *Rule severity…* (also the context menu), *All rules…* |
 
 - **Go to** selects the finding where it is *now*: its span follows edits, collapsed regions are opened.
+- **Fix** applies what the engine proposes for the selected finding, **Fix all** everything that needs no second look
+  ([quick fixes](quick-fixes.md)). The lower part says what the fix does.
 - **Suppress here, with a reason** writes a [suppression](suppressions.md) for that one statement and puts the caret where
   the reason goes. The finding goes once there is one. One undo step.
 - **Rule severity…** reports the selected rule as error, warning, information or hint, or turns it off, in
@@ -64,5 +66,4 @@ Messages quote names from the query, so the log has rule ids, severities and rea
 
 ## Next
 
-- Quick fixes (ANA-009) as further actions.
 - Findings of all open windows at once, if that turns out to be missed.

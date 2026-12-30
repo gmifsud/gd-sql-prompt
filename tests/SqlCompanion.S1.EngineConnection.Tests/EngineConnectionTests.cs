@@ -284,11 +284,38 @@ public sealed class EngineConnectionTests : IDisposable
         var edit = Assert.Single(atCaret.Edits);
         Assert.Equal((40, 1, "A,\r\n       B"), (edit.Start, edit.Length, edit.NewText));
         Assert.Equal("Expand wildcard (2 columns)", atCaret.Summary);
-        Assert.True(atCaret.Expandable);
+        Assert.True(atCaret.HasEdits);
         Assert.Single(everywhere.Edits);
         Assert.StartsWith("Expand 1 of 2 wildcards (2 columns); others left: ", everywhere.Summary, StringComparison.Ordinal);
         Assert.Null(none.Summary);
-        Assert.False(none.Expandable);
+        Assert.False(none.HasEdits);
+    }
+
+    [Fact]
+    public async Task Fix_ActsOnTheFindingAtThePlace_AndFixAllOnWhatIsCertain()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        _text = "SELECT 1 WHERE @a = NULL;";
+        _engine.Open(Uri, Capture);
+        var published = Assert.Single(Next().Diagnostics);
+        Assert.Equal(("Use IS NULL", true), (published.Fix, published.IsFixCertain));
+
+        // Two findings that touch: the rule and the start decide which one is meant.
+        const string Text = "SELECT 1;\r\nSELECT 2 WHERE @b = NULL);\r\nSELECT 3 WHERE NULL <> @c;";
+        var (tag, comparison) = (new object(), Text.IndexOf('=', StringComparison.Ordinal));
+        var one = await _engine.FixAsync(Uri, new DocumentText(Text, tag), comparison, comparison + 6, "SQLC0303", ct);
+        Assert.Equal((comparison, 1, "IS"), one.Edits.Select(e => (e.Start, e.Length, e.NewText)).Single());
+        Assert.Same(tag, one.Tag);
+        var bracket = await _engine.FixAsync(Uri, new DocumentText(Text, tag), comparison + 6, comparison + 7, "SQLC0102", ct);
+        Assert.Equal((comparison + 6, 1, string.Empty), bracket.Edits.Select(e => (e.Start, e.Length, e.NewText)).Single());
+        Assert.False((await _engine.FixAsync(Uri, new DocumentText(Text, tag), 0, 1, "SQLC0303", ct)).HasEdits);
+        Assert.False((await _engine.FixAsync(Uri, new DocumentText(Text, tag), comparison, comparison + 6, "SQLC0202", ct)).HasEdits); // another rule's
+        Assert.False((await _engine.FixAsync(Uri, new DocumentText(Text, tag), comparison + 1, comparison + 6, "SQLC0303", ct)).HasEdits); // moved
+
+        var all = await _engine.FixAllAsync(Uri, new DocumentText(Text, tag), 0, Text.Length, ct);
+        Assert.Equal(["IS", "@c IS NOT NULL"], all.Edits.Select(e => e.NewText));
+        Assert.False((await _engine.FixAllAsync(Uri, new DocumentText(Text, tag), 0, 9, ct)).HasEdits);
+        Assert.NotNull((await _engine.FixAllAsync("file:///closed.sql", new DocumentText(Text, tag), 0, 9, ct)).Error);
     }
 
     [Fact]

@@ -209,12 +209,17 @@ public sealed class ResolutionDiagnosticService(ICatalogueSource catalogues) : I
             else
             {
                 var written = Written(name);
-                Found.Add(new Diagnostic(ResolutionDiagnosticIds.UnresolvedObject, DiagnosticSeverity.Warning, name.Span, $"Invalid object name '{written}'."));
+                Found.Add(new Diagnostic(ResolutionDiagnosticIds.UnresolvedObject, DiagnosticSeverity.Warning, name.Span, $"Invalid object name '{written}'.")
+                {
+                    Fix = ObjectFix(name, schema, last, source.Span.Start, parts.Count == 1),
+                });
             }
         }
 
+        private bool IsCteInScope(string name, int position) => CtesInScope(position).Contains(name, StringComparer.OrdinalIgnoreCase);
+
         /// <summary>CTEs visible here: each <c>WITH</c> on the path, up to the CTE containing the position (recursion).</summary>
-        private bool IsCteInScope(string name, int position)
+        private IEnumerable<string> CtesInScope(int position)
         {
             foreach (var node in _path)
             {
@@ -225,19 +230,13 @@ public sealed class ResolutionDiagnosticService(ICatalogueSource catalogues) : I
 
                 foreach (var cte in with.ChildNodes().Where(n => n.Kind == SyntaxKind.CommonTableExpression))
                 {
-                    if (string.Equals(CompletionContextResolver.Normalize(cte.FirstToken.Text), name, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return true;
-                    }
-
+                    yield return ScopeBinder.Display(cte.FirstToken.Text);
                     if (cte.Span.Start <= position && position <= cte.Span.End)
                     {
                         break;
                     }
                 }
             }
-
-            return false;
         }
 
         /// <summary><c>UPDATE c … FROM dbo.Customer AS c</c>: a one-part DML target naming one of the statement's sources.</summary>
@@ -306,7 +305,10 @@ public sealed class ResolutionDiagnosticService(ICatalogueSource catalogues) : I
                     ResolutionDiagnosticIds.UnresolvedColumn,
                     DiagnosticSeverity.Warning,
                     column.Span,
-                    $"Invalid column name '{columnName}': '{ScopeBinder.Display(qualifier.Text)}' has no such column."));
+                    $"Invalid column name '{columnName}': '{ScopeBinder.Display(qualifier.Text)}' has no such column.")
+                {
+                    Fix = NameFix(column, NameSuggestion.Nearest(columnName, columns.Select(c => c.Name))),
+                });
             }
         }
 
@@ -368,8 +370,75 @@ public sealed class ResolutionDiagnosticService(ICatalogueSource catalogues) : I
                 ResolutionDiagnosticIds.UnresolvedUnqualifiedColumn,
                 DiagnosticSeverity.Warning,
                 token.Span,
-                $"Invalid column name '{name}': no table in scope has it."));
+                $"Invalid column name '{name}': no table in scope has it.")
+            {
+                Fix = UnqualifiedColumnFix(token, name, columnSets!),
+            });
         }
+
+        // ───────────────────────────── fixes (ANA-009): the nearest known name ─────────────────────────────
+
+        /// <summary>A guess, never certain: the name may be right and its object still to be created.</summary>
+        private static DiagnosticFix? NameFix(SyntaxToken token, string? name, string? schema = null)
+        {
+            if (name is null)
+            {
+                return null;
+            }
+
+            var text = (schema is null ? string.Empty : SchemaCompletionService.Quote(schema) + ".") + Spelled(token, name);
+            return new DiagnosticFix($"Change to '{text}'", new TextEdit(token.Span, text), IsCertain: false);
+        }
+
+        private static DiagnosticFix? UnqualifiedColumnFix(SyntaxToken token, string name, List<IReadOnlyList<BoundColumn>?> columnSets)
+        {
+            var nearest = NameSuggestion.Nearest(name, columnSets.SelectMany(c => c!).Select(c => c.Name));
+            return nearest is not null && columnSets.Count(c => c!.Any(column => column.Name.Equals(nearest, StringComparison.OrdinalIgnoreCase))) == 1
+                ? NameFix(token, nearest)
+                : null; // it would be ambiguous
+        }
+
+        /// <summary>
+        /// One change: a misspelt name, a misspelt schema, or a missing or wrong schema for a name that only one schema has.
+        /// </summary>
+        private DiagnosticFix? ObjectFix(SyntaxNode name, string schema, string last, int position, bool isOnePart)
+        {
+            var tokens = name.ChildTokens().Where(IsName).ToList();
+            var sources = catalogue!.Objects.Where(o => o.Kind is DbObjectKind.Table or DbObjectKind.View or DbObjectKind.Synonym);
+            if (isOnePart)
+            {
+                if (NameSuggestion.Nearest(last, sources.Select(o => o.Name).Concat(CtesInScope(position))) is not { } nearest)
+                {
+                    return null;
+                }
+
+                if (IsCteInScope(nearest, position) || SchemaCompletionService.Lookup(catalogue, "name:" + nearest) is not null)
+                {
+                    return NameFix(tokens[^1], nearest);
+                }
+
+                return sources.Where(o => o.Name.Equals(nearest, StringComparison.OrdinalIgnoreCase)).ToList() is [var only] ? NameFix(tokens[^1], only.Name, only.Schema) : null;
+            }
+
+            if (schema.Length == 0 || tokens.Count < 2)
+            {
+                return null; // Shop..Orders: the schema depends on the login
+            }
+
+            bool IsIn(DbObject candidate, string? wanted) => candidate.Schema.Equals(wanted, StringComparison.OrdinalIgnoreCase);
+            var sameName = sources.Where(o => o.Name.Equals(last, StringComparison.OrdinalIgnoreCase)).ToList();
+            var otherName = NameSuggestion.Nearest(last, sources.Where(o => IsIn(o, schema)).Select(o => o.Name));
+            return (sameName, otherName) switch
+            {
+                ([var only], null) => NameFix(tokens[^2], only.Schema),
+                ([], not null) => NameFix(tokens[^1], otherName),
+                ([_, _, ..], null) when NameSuggestion.Nearest(schema, sameName.Select(o => o.Schema)) is { } near => NameFix(tokens[^2], near),
+                _ => null, // nothing near, or two ways to read it
+            };
+        }
+
+        /// <summary>A name with the delimiters of the token it replaces, or with brackets when it needs them.</summary>
+        private static string Spelled(SyntaxToken token, string name) => token.Text[0] is '[' or '"' ? Delimited(token, name) : SchemaCompletionService.Quote(name);
 
         // ───────────────────────────── definitions (FMT-002) ─────────────────────────────
 
@@ -437,7 +506,9 @@ public sealed class ResolutionDiagnosticService(ICatalogueSource catalogues) : I
             }
         }
 
-        private void Define(SyntaxToken token, string name) => definedNames![token.Position] = token.Text[0] switch
+        private void Define(SyntaxToken token, string name) => definedNames![token.Position] = Delimited(token, name);
+
+        private static string Delimited(SyntaxToken token, string name) => token.Text[0] switch
         {
             '[' => "[" + name.Replace("]", "]]", StringComparison.Ordinal) + "]",
             '"' => "\"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"",

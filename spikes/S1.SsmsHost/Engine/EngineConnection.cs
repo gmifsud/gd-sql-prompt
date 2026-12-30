@@ -12,7 +12,7 @@ namespace SqlCompanion.Spikes.S1.Engine;
 /// <summary>A diagnostic reported by the engine, in LSP coordinates (zero-based line, UTF-16 character).</summary>
 public sealed class EngineDiagnostic
 {
-    public EngineDiagnostic(int startLine, int startCharacter, int endLine, int endCharacter, string code, string message, int severity)
+    public EngineDiagnostic(int startLine, int startCharacter, int endLine, int endCharacter, string code, string message, int severity, string? fix = null, bool isFixCertain = false)
     {
         StartLine = startLine;
         StartCharacter = startCharacter;
@@ -21,6 +21,8 @@ public sealed class EngineDiagnostic
         Code = code;
         Message = message;
         Severity = severity;
+        Fix = fix;
+        IsFixCertain = isFixCertain;
     }
 
     public int StartLine { get; }
@@ -37,6 +39,12 @@ public sealed class EngineDiagnostic
 
     /// <summary>LSP severity: 1 error, 2 warning, 3 information, 4 hint.</summary>
     public int Severity { get; }
+
+    /// <summary>What the engine's fix would do (ANA-009); null when it has none. It can quote a name: not for the log.</summary>
+    public string? Fix { get; }
+
+    /// <summary>The fix needs no second look, so it is one of those applied together.</summary>
+    public bool IsFixCertain { get; }
 }
 
 /// <summary>A completion candidate from the engine.</summary>
@@ -73,15 +81,17 @@ public sealed class EngineCompletionItem
     public string? Detail { get; }
 }
 
-/// <summary>The engine's wildcard expansion (CMP-010) for one snapshot: edits plus a name-free summary.</summary>
-public sealed class EngineWildcardResult
+/// <summary>
+/// The edits of one engine action for one snapshot (wildcard expansion CMP-010, quick fixes ANA-009), and what they do.
+/// </summary>
+public sealed class EngineEditResult
 {
-    public EngineWildcardResult(object? tag, IReadOnlyList<EngineTextEdit> edits, string? summary, bool expandable, string? error)
+    public EngineEditResult(object? tag, IReadOnlyList<EngineTextEdit> edits, string? summary, bool hasEdits, string? error)
     {
         Tag = tag;
         Edits = edits;
         Summary = summary;
-        Expandable = expandable;
+        HasEdits = hasEdits;
         Error = error;
     }
 
@@ -90,10 +100,13 @@ public sealed class EngineWildcardResult
     /// <summary>Non-overlapping, in document order; offsets refer to the snapshot sent.</summary>
     public IReadOnlyList<EngineTextEdit> Edits { get; }
 
-    /// <summary>"Expand 2 wildcards (14 columns)", or why none could be expanded; null when there is no wildcard.</summary>
+    /// <summary>
+    /// "Expand 2 wildcards (14 columns)", or why none could be expanded; null when there is nothing to act on. A single
+    /// quick fix's title can quote a name: not for the log.
+    /// </summary>
     public string? Summary { get; }
 
-    public bool Expandable { get; }
+    public bool HasEdits { get; }
 
     /// <summary>Why the engine could not be asked; null on success.</summary>
     public string? Error { get; }
@@ -356,6 +369,8 @@ public sealed class PublishedDiagnostics
 public sealed partial class EngineConnection : IDisposable
 {
     private static readonly string[] RefactorKinds = ["refactor.rewrite"];
+    private static readonly string[] QuickFixKinds = ["quickfix"];
+    private static readonly string[] FixAllKinds = ["source.fixAll"];
 
     public const int MaxRestartsPerMinute = 5;
 
@@ -1007,7 +1022,25 @@ public sealed partial class EngineConnection : IDisposable
     /// wildcard in [<paramref name="start"/>, <paramref name="end"/>) of <paramref name="text"/>, which is sent first so
     /// the edits refer to exactly that snapshot (as <see cref="FormatAsync"/>).
     /// </summary>
-    public async Task<EngineWildcardResult> ExpandWildcardsAsync(string uri, DocumentText text, int start, int end, CancellationToken cancellationToken)
+    public Task<EngineEditResult> ExpandWildcardsAsync(string uri, DocumentText text, int start, int end, CancellationToken cancellationToken) =>
+        CodeActionAsync(uri, text, start, end, RefactorKinds, _ => true, cancellationToken);
+
+    /// <summary>ANA-009: the fix for one rule's finding at exactly this place in <paramref name="text"/>, which is sent first.</summary>
+    public Task<EngineEditResult> FixAsync(string uri, DocumentText text, int start, int end, string rule, CancellationToken cancellationToken)
+    {
+        var from = Position(LineStarts(text.Text), start);
+        return CodeActionAsync(
+            uri, text, start, end, QuickFixKinds,
+            action => action["diagnostics"]?.FirstOrDefault() is { } finding && finding.Value<string>("code") == rule && JToken.DeepEquals(finding["range"]?["start"], JToken.FromObject(from)),
+            cancellationToken);
+    }
+
+    /// <summary>ANA-009: every certain fix in a part of <paramref name="text"/>, which is sent first.</summary>
+    public Task<EngineEditResult> FixAllAsync(string uri, DocumentText text, int start, int end, CancellationToken cancellationToken) =>
+        CodeActionAsync(uri, text, start, end, FixAllKinds, _ => true, cancellationToken);
+
+    private async Task<EngineEditResult> CodeActionAsync(
+        string uri, DocumentText text, int start, int end, string[] only, Func<JObject, bool> isWanted, CancellationToken cancellationToken)
     {
         OpenDocument? document;
         JsonRpc? rpc;
@@ -1020,7 +1053,7 @@ public sealed partial class EngineConnection : IDisposable
 
         if (document is null || rpc is null)
         {
-            return new EngineWildcardResult(text.Tag, Array.Empty<EngineTextEdit>(), null, false, "the engine is not running or the document is not tracked");
+            return new EngineEditResult(text.Tag, Array.Empty<EngineTextEdit>(), null, false, "the engine is not running or the document is not tracked");
         }
 
         try
@@ -1036,17 +1069,17 @@ public sealed partial class EngineConnection : IDisposable
                 {
                     textDocument = new { uri },
                     range = new { start = Position(lineStarts, start), end = Position(lineStarts, end) },
-                    context = new { diagnostics = Array.Empty<object>(), only = RefactorKinds },
+                    context = new { diagnostics = Array.Empty<object>(), only },
                 },
                 cancellationToken).ConfigureAwait(false);
-            if ((actions as JArray)?.FirstOrDefault() is not JObject action)
+            if ((actions as JArray)?.OfType<JObject>().FirstOrDefault(isWanted) is not { } action)
             {
-                return new EngineWildcardResult(text.Tag, Array.Empty<EngineTextEdit>(), null, false, null);
+                return new EngineEditResult(text.Tag, Array.Empty<EngineTextEdit>(), null, false, null);
             }
 
             if (action["disabled"]?.Value<string>("reason") is { } reason)
             {
-                return new EngineWildcardResult(text.Tag, Array.Empty<EngineTextEdit>(), reason, false, null);
+                return new EngineEditResult(text.Tag, Array.Empty<EngineTextEdit>(), reason, false, null);
             }
 
             var edits = new List<EngineTextEdit>();
@@ -1056,7 +1089,7 @@ public sealed partial class EngineConnection : IDisposable
                 var to = Offset(lineStarts, text.Text.Length, edit["range"]?["end"]);
                 if (from < 0 || to < from)
                 {
-                    return new EngineWildcardResult(text.Tag, Array.Empty<EngineTextEdit>(), null, false, "the engine returned an edit outside the document");
+                    return new EngineEditResult(text.Tag, Array.Empty<EngineTextEdit>(), null, false, "the engine returned an edit outside the document");
                 }
 
                 edits.Add(new EngineTextEdit(from, to - from, edit.Value<string>("newText") ?? string.Empty));
@@ -1065,15 +1098,15 @@ public sealed partial class EngineConnection : IDisposable
             edits.Sort((a, b) => a.Start.CompareTo(b.Start));
             var summary = action.Value<string>("title");
             var problem = action["data"]?.Value<string>("problem");
-            return new EngineWildcardResult(text.Tag, edits, problem is null ? summary : $"{summary}; others left: {problem}", edits.Count > 0, null);
+            return new EngineEditResult(text.Tag, edits, problem is null ? summary : $"{summary}; others left: {problem}", edits.Count > 0, null);
         }
         catch (OperationCanceledException)
         {
-            return new EngineWildcardResult(text.Tag, Array.Empty<EngineTextEdit>(), null, false, "timed out or cancelled");
+            return new EngineEditResult(text.Tag, Array.Empty<EngineTextEdit>(), null, false, "timed out or cancelled");
         }
         catch (Exception exception) when (exception is ConnectionLostException or ObjectDisposedException or RemoteInvocationException or System.IO.IOException)
         {
-            return new EngineWildcardResult(text.Tag, Array.Empty<EngineTextEdit>(), null, false, "the engine connection failed: " + exception.GetType().Name);
+            return new EngineEditResult(text.Tag, Array.Empty<EngineTextEdit>(), null, false, "the engine connection failed: " + exception.GetType().Name);
         }
     }
 
@@ -1328,7 +1361,9 @@ public sealed partial class EngineConnection : IDisposable
                 d["range"]?["end"]?.Value<int>("character") ?? 0,
                 d.Value<string>("code") ?? string.Empty,
                 d.Value<string>("message") ?? string.Empty,
-                d.Value<int?>("severity") ?? 1))
+                d.Value<int?>("severity") ?? 1,
+                (d["data"] as JObject)?.Value<string>("fix"),
+                (d["data"] as JObject)?.Value<bool>("isCertain") ?? false))
             .ToList();
 
         OpenDocument? document;

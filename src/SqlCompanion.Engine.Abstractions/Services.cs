@@ -11,7 +11,19 @@ public enum DiagnosticSeverity
 }
 
 /// <summary>A finding with a stable rule identifier (e.g. <c>SQLC0001</c>) and a precise source range.</summary>
-public sealed record Diagnostic(string Id, DiagnosticSeverity Severity, TextSpan Span, string Message);
+public sealed record Diagnostic(string Id, DiagnosticSeverity Severity, TextSpan Span, string Message)
+{
+    /// <summary>What would resolve the finding (ANA-009); null when only the author can know.</summary>
+    public DiagnosticFix? Fix { get; init; }
+}
+
+/// <param name="Title">What the fix does, e.g. <c>Use IS NULL</c>.</param>
+/// <param name="Edit">The change.</param>
+/// <param name="IsCertain">
+/// True when there is one thing the text can have meant, so that many can be fixed at once; false for a guess, which somebody
+/// has to look at.
+/// </param>
+public sealed record DiagnosticFix(string Title, TextEdit Edit, bool IsCertain);
 
 public enum CompletionItemKind
 {

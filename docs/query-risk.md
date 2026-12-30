@@ -41,6 +41,8 @@ unknown is never reported. The analysis is therefore sound for "always true" and
   select list is not read.
 - Any comparison with `NULL` in a script that contains `SET ANSI_NULLS OFF`: it can be true there.
 
+`SQLC0303` has a [quick fix](quick-fixes.md); the other two need the author's filter.
+
 ## Configuration
 
 ```json

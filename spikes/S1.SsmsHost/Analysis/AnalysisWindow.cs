@@ -35,7 +35,8 @@ public sealed class AnalysisWindow : ToolWindowPane
 
 /// <summary>
 /// The findings of the active query window: rule, severity, place and message, with the reason for the selected one below.
-/// Enter or a double-click goes to the finding; the menus suppress it here or change how severe a rule is. It lists what the squiggles show and
+/// Enter or a double-click goes to the finding; <i>Fix</i> applies what the engine
+/// proposes; the menus suppress it here or change how severe a rule is. It lists what the squiggles show and
 /// follows them, so it needs no refresh button. Nothing here reaches the log: messages quote names from the query.
 /// </summary>
 internal sealed class AnalysisPanel : UserControl
@@ -48,6 +49,8 @@ internal sealed class AnalysisPanel : UserControl
     private readonly GridViewColumn _message = new() { Header = "Message", DisplayMemberBinding = new Binding(nameof(FindingRow.Message)) };
     private readonly TextBlock _reason = new() { Margin = new Thickness(8), TextWrapping = TextWrapping.Wrap };
     private readonly Button _goTo = Button("Go to");
+    private readonly Button _fix = Button("Fix");
+    private readonly Button _fixAll = Button("Fix all");
     private readonly Button _severity = Button("Rule severity…");
     private readonly Button _allRules = Button("All rules…");
 
@@ -96,11 +99,16 @@ internal sealed class AnalysisPanel : UserControl
             }
         };
         _goTo.Click += (_, _) => GoTo();
+        _fix.Click += (_, _) => Fix();
+        _fixAll.Click += (_, _) => Run(FixAllAsync);
+        _fixAll.ToolTip = "Applies every fix that needs no second look. Suggested names and brackets are left to you.";
         _severity.Click += (_, _) => Run(() => OpenMenuAsync(_severity, PlacementMode.Bottom, forSelected: true));
         _allRules.Click += (_, _) => Run(() => OpenMenuAsync(_allRules, PlacementMode.Bottom, forSelected: false));
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal };
         buttons.Children.Add(_goTo);
+        buttons.Children.Add(_fix);
+        buttons.Children.Add(_fixAll);
         buttons.Children.Add(_severity);
         buttons.Children.Add(_allRules);
         var top = new DockPanel { Margin = new Thickness(8, 6, 8, 6) };
@@ -231,6 +239,10 @@ internal sealed class AnalysisPanel : UserControl
         var row = _list.SelectedItem as FindingRow;
         _goTo.IsEnabled = _severity.IsEnabled = row is not null;
         _allRules.IsEnabled = _uri is not null;
+        var fix = (row?.Source as Finding)?.Diagnostic.Fix;
+        _fix.IsEnabled = fix is not null;
+        _fix.ToolTip = fix;
+        _fixAll.IsEnabled = _shown?.Any(f => f.Diagnostic.IsFixCertain) == true;
         if (row is null)
         {
             return;
@@ -240,6 +252,12 @@ internal sealed class AnalysisPanel : UserControl
         _reason.Inlines.Add(new Bold(new Run(rule is null ? row.Code : $"{row.Code}  {rule.Title}")));
         _reason.Inlines.Add(new LineBreak());
         _reason.Inlines.Add(new Run(row.Message)); // in full: the list may cut it off
+        if (fix is not null)
+        {
+            _reason.Inlines.Add(new LineBreak());
+            _reason.Inlines.Add(new Run("Fix: " + fix));
+        }
+
         if (rule is not null)
         {
             _reason.Inlines.Add(new LineBreak());
@@ -309,6 +327,13 @@ internal sealed class AnalysisPanel : UserControl
             goTo.FontWeight = FontWeights.Bold;
             goTo.Click += (_, _) => GoTo();
             menu.Items.Add(goTo);
+            if ((selected.Source as Finding)?.Diagnostic.Fix is { } fix)
+            {
+                var apply = Item("Fix: " + fix);
+                apply.Click += (_, _) => Fix();
+                menu.Items.Add(apply);
+            }
+
             if (rule.CanSuppress)
             {
                 var suppress = Item("Suppress here, with a reason");
@@ -363,6 +388,31 @@ internal sealed class AnalysisPanel : UserControl
             : severity == "off" ? $"{rule.Id} is off in your rules.json. To turn it on again, use All rules."
             : $"{rule.Id}: {severity} in your rules.json.");
         await LoadRulesAsync();
+    }
+
+    /// <summary>ANA-009. The focus stays here, on the finding that takes its place, so the list can be worked through.</summary>
+    private void Fix()
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        if (_uri is { } uri && _list.SelectedItem is FindingRow { Source: Finding finding } && QueryFindings.At(uri) is { } findings)
+        {
+            Run(async () => Report(await FixCommand.OneAsync(uri, findings.Buffer, finding, ThreadHelper.JoinableTaskFactory)));
+        }
+    }
+
+    private async Task FixAllAsync()
+    {
+        await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+        if (_uri is { } uri && QueryFindings.At(uri) is { } findings)
+        {
+            Report(await FixCommand.AllAsync(uri, findings.Buffer, 0, findings.Buffer.CurrentSnapshot.Length, ThreadHelper.JoinableTaskFactory));
+        }
+    }
+
+    private void Report((bool Ok, string Message) result)
+    {
+        SpikeLog.Info("Analysis panel: " + result.Message);
+        Note(char.ToUpperInvariant(result.Message[0]) + result.Message.Substring(1));
     }
 
     /// <summary>ANA-008: writes the comment above the statement and puts the caret where the reason goes.</summary>

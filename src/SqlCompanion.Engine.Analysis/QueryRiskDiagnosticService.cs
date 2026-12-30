@@ -41,7 +41,7 @@ public sealed class QueryRiskDiagnosticService : IDiagnosticService
 
             if (!nullsAreComparable)
             {
-                CheckNullComparisons(node, found);
+                CheckNullComparisons(tree.Text, node, found);
             }
         }
 
@@ -276,7 +276,7 @@ public sealed class QueryRiskDiagnosticService : IDiagnosticService
     /// default, so only conditions are read: <c>WHERE</c>, <c>ON</c>, <c>HAVING</c>, <c>IF</c>, <c>WHILE</c>,
     /// <c>MERGE … WHEN</c>, and <c>CASE WHEN … THEN</c> anywhere.
     /// </summary>
-    private static void CheckNullComparisons(SyntaxNode node, ImmutableArray<Diagnostic>.Builder found)
+    private static void CheckNullComparisons(string text, SyntaxNode node, ImmutableArray<Diagnostic>.Builder found)
     {
         var isCondition = node.Kind is SyntaxKind.WhereClause or SyntaxKind.OnClause or SyntaxKind.HavingClause
             or SyntaxKind.IfStatement or SyntaxKind.WhileStatement or SyntaxKind.MergeWhenClause;
@@ -285,12 +285,12 @@ public sealed class QueryRiskDiagnosticService : IDiagnosticService
             // An expression nested in another is read with its parent, which knows whether it is a condition.
             if (child.Kind is SyntaxKind.Expression or SyntaxKind.ParenthesizedExpression && node.Kind is not (SyntaxKind.Expression or SyntaxKind.ParenthesizedExpression))
             {
-                CheckNullComparisons(child, isCondition, found);
+                CheckNullComparisons(text, child, isCondition, found);
             }
         }
     }
 
-    private static void CheckNullComparisons(SyntaxNode expression, bool isCondition, ImmutableArray<Diagnostic>.Builder found)
+    private static void CheckNullComparisons(string text, SyntaxNode expression, bool isCondition, ImmutableArray<Diagnostic>.Builder found)
     {
         var children = expression.Children;
         var outer = new Stack<bool>(); // CASE nests: END returns to the condition state around it
@@ -300,7 +300,7 @@ public sealed class QueryRiskDiagnosticService : IDiagnosticService
             {
                 if (nested.Kind is SyntaxKind.Expression or SyntaxKind.ParenthesizedExpression)
                 {
-                    CheckNullComparisons(nested, isCondition, found);
+                    CheckNullComparisons(text, nested, isCondition, found);
                 }
 
                 continue;
@@ -335,11 +335,82 @@ public sealed class QueryRiskDiagnosticService : IDiagnosticService
                         QueryRiskDiagnosticIds.NullComparison,
                         DiagnosticSeverity.Warning,
                         TextSpan.FromBounds((before ?? token).Span.Start, (after ?? token).Span.End),
-                        $"Comparing with NULL using '{token.Text}' is never true{advice}"));
+                        $"Comparing with NULL using '{token.Text}' is never true{advice}")
+                    {
+                        Fix = NullFix(text, children, i, before, after),
+                    });
                 }
             }
         }
     }
+
+    /// <summary>
+    /// <c>x = NULL</c> → <c>x IS NULL</c>, <c>NULL &lt;&gt; x</c> → <c>x IS NOT NULL</c>, in the case the author gave
+    /// <c>NULL</c>. None for <c>&lt;</c> and the like, for <c>NULL</c> as part of a larger operand, before <c>ANY</c> or
+    /// <c>ALL</c>, and where turning the comparison round would lose a comment.
+    /// </summary>
+    private static DiagnosticFix? NullFix(string text, ImmutableArray<SyntaxElement> children, int index, SyntaxToken? before, SyntaxToken? after)
+    {
+        var comparison = (SyntaxToken)children[index];
+        if (comparison.Kind is not (SyntaxKind.EqualsToken or SyntaxKind.NotEqualsToken))
+        {
+            return null;
+        }
+
+        var negated = comparison.Kind == SyntaxKind.NotEqualsToken;
+        var title = negated ? "Use IS NOT NULL" : "Use IS NULL";
+        var isLower = (after ?? before)!.Text == "null";
+        string Cased(string words) => isLower ? words.ToLowerInvariant() : words;
+        if (after is not null)
+        {
+            if (index == 0 || !EndsOperand(children, index + 2))
+            {
+                return null;
+            }
+
+            var span = comparison.Span;
+            var words = Cased(negated ? "IS NOT" : "IS");
+            var left = span.Start > 0 && char.IsWhiteSpace(text[span.Start - 1]) ? string.Empty : " ";
+            var right = char.IsWhiteSpace(text[span.End]) ? string.Empty : " ";
+            return new DiagnosticFix(title, new TextEdit(span, left + words + right), IsCertain: true);
+        }
+
+        var end = index + 1;
+        var cases = 0;
+        while (end < children.Length && (cases > 0 || !EndsOperand(children, end)))
+        {
+            cases += children[end] is not SyntaxToken token ? 0 : IsWord(token, "CASE") ? 1 : IsWord(token, "END") ? -1 : 0;
+            end++;
+        }
+
+        if (end == index + 1
+            || (index >= 2 && !StartsOperand(children[index - 2]))
+            || children[index + 1] is SyntaxToken first && (IsWord(first, "ANY") || IsWord(first, "ALL") || IsWord(first, "SOME"))
+            || !string.IsNullOrWhiteSpace(text[before!.Span.End..comparison.Span.Start])
+            || !string.IsNullOrWhiteSpace(text[comparison.Span.End..children[index + 1].Span.Start]))
+        {
+            return null;
+        }
+
+        var operand = TextSpan.FromBounds(children[index + 1].Span.Start, children[end - 1].Span.End);
+        return new DiagnosticFix(
+            title,
+            new TextEdit(TextSpan.FromBounds(before.Span.Start, operand.End), $"{text.AsSpan(operand.Start, operand.Length)}{Cased(negated ? " IS NOT NULL" : " IS NULL")}"),
+            IsCertain: true);
+    }
+
+    /// <summary>Whether the operand of a comparison ends before <paramref name="index"/>.</summary>
+    private static bool EndsOperand(ImmutableArray<SyntaxElement> children, int index) =>
+        index >= children.Length
+        || children[index] is SyntaxToken token
+            && (token.Kind is SyntaxKind.CloseParenToken or SyntaxKind.CommaToken or SyntaxKind.SemicolonToken
+                || IsWord(token, "AND") || IsWord(token, "OR") || IsWord(token, "THEN"));
+
+    /// <summary>Whether an operand starts right after this.</summary>
+    private static bool StartsOperand(SyntaxElement element) =>
+        element is SyntaxToken token
+        && (token.Kind is SyntaxKind.OpenParenToken or SyntaxKind.CommaToken
+            || IsWord(token, "AND") || IsWord(token, "OR") || IsWord(token, "NOT") || IsWord(token, "WHEN"));
 
     private static bool IsComparison(SyntaxKind kind) =>
         kind is SyntaxKind.EqualsToken or SyntaxKind.NotEqualsToken or SyntaxKind.LessThanToken or SyntaxKind.LessThanEqualsToken

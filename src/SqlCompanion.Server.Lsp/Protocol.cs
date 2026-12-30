@@ -48,7 +48,16 @@ public sealed record LspCodeAction(
     string Kind,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] LspWorkspaceEdit? Edit,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] LspCodeActionDisabled? Disabled,
-    WildcardActionData Data);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] WildcardActionData? Data = null)
+{
+    /// <summary>The findings this fixes (ANA-009).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<LspDiagnostic>? Diagnostics { get; init; }
+
+    /// <summary>The fix is certain, so a host may apply it without asking.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsPreferred { get; init; }
+}
 
 /// <summary><c>sqlwc/setConnection</c>: the document's server and database; a null server clears it.</summary>
 /// <summary>
@@ -148,7 +157,17 @@ public sealed record LspHistoryText(string? Text);
 /// <summary>Exactly one of <c>TabId</c> and <c>All</c>.</summary>
 public sealed record HistoryDeleteParams(long? TabId, bool All);
 
-public sealed record LspDiagnostic(LspRange Range, int Severity, string Code, string Source, string Message);
+/// <summary><c>Data</c> tells the host that <c>textDocument/codeAction</c> has a fix for it; null when there is none (ANA-009).</summary>
+public sealed record LspDiagnostic(
+    LspRange Range,
+    int Severity,
+    string Code,
+    string Source,
+    string Message,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] LspDiagnosticFix? Data = null);
+
+/// <summary>A fix's title, and whether <c>source.fixAll</c> applies it.</summary>
+public sealed record LspDiagnosticFix(string Fix, bool IsCertain);
 
 /// <summary><c>sqlwc/rules</c>: the document whose rules are asked for (ANA-010).</summary>
 public sealed record RulesParams(TextDocumentIdentifier TextDocument);
