@@ -4,8 +4,8 @@ using SqlCompanion.Engine.Syntax;
 namespace SqlCompanion.Engine.Analysis;
 
 /// <summary>
-/// ANA-001: quotes, comments and parentheses without an end, and characters T-SQL does not know. Always on: rule
-/// configuration (ANA-007) does not apply to them.
+/// ANA-001: quotes and comments without an end, parentheses without a partner, and characters T-SQL does not
+/// know. Always on: rule configuration (ANA-007) does not apply to them.
 /// </summary>
 /// <remarks>
 /// The parser's own errors are not shown. It leaves a group early where unfinished text probably goes on
@@ -26,19 +26,20 @@ public sealed class SyntaxDiagnosticService : IDiagnosticService
             return ValueTask.FromResult(lexical);
         }
 
-        var unclosed = UnclosedParentheses(tree);
-        return ValueTask.FromResult(unclosed.Count == 0 ? lexical : [.. lexical.Concat(unclosed).OrderBy(d => d.Span.Start)]);
+        var unmatched = UnmatchedParentheses(tree);
+        return ValueTask.FromResult(unmatched.Count == 0 ? lexical : [.. lexical.Concat(unmatched).OrderBy(d => d.Span.Start)]);
     }
 
     /// <summary>
-    /// The parentheses without a partner before the next <c>;</c>, <c>GO</c> or end of the text, none of which can stand
-    /// inside a group. In valid SQL there are none, so this is never wrong about whether one is missing. Which one was
-    /// meant cannot be known: in <c>(MAX(a)</c>, the <c>)</c> closes the nearest, as an editor's bracket matching does.
+    /// The parentheses without a partner between two of <c>;</c>, <c>GO</c> and the ends of the text, none of which can
+    /// stand inside a group. In valid SQL there are none, so this is never wrong about whether one is missing or too
+    /// many. Which one was meant cannot be known: in <c>(MAX(a)</c>, the <c>)</c> closes the nearest, as an editor's
+    /// bracket matching does.
     /// </summary>
-    private static List<Diagnostic> UnclosedParentheses(SyntaxTree tree)
+    private static List<Diagnostic> UnmatchedParentheses(SyntaxTree tree)
     {
         var separators = tree.Root.ChildNodes().Where(n => n.Kind == SyntaxKind.BatchSeparator).Select(n => n.Span.Start).ToHashSet();
-        var unclosed = new List<Diagnostic>();
+        var unmatched = new List<Diagnostic>();
         var open = new Stack<SyntaxToken>();
         foreach (var token in tree.Lex.Tokens)
         {
@@ -48,15 +49,18 @@ public sealed class SyntaxDiagnosticService : IDiagnosticService
             }
             else if (token.Kind == SyntaxKind.CloseParenToken)
             {
-                open.TryPop(out _);
+                if (!open.TryPop(out _))
+                {
+                    unmatched.Add(new Diagnostic(SyntaxDiagnosticIds.UnexpectedCloseParen, DiagnosticSeverity.Error, token.Span, "This ')' has no matching '('."));
+                }
             }
             else if (open.Count > 0 && (token.Kind is SyntaxKind.SemicolonToken or SyntaxKind.EndOfFileToken || separators.Contains(token.Position)))
             {
-                unclosed.AddRange(open.Select(t => new Diagnostic(SyntaxDiagnosticIds.ExpectedCloseParen, DiagnosticSeverity.Error, t.Span, "This '(' has no matching ')'.")));
+                unmatched.AddRange(open.Select(t => new Diagnostic(SyntaxDiagnosticIds.ExpectedCloseParen, DiagnosticSeverity.Error, t.Span, "This '(' has no matching ')'.")));
                 open.Clear();
             }
         }
 
-        return unclosed;
+        return unmatched;
     }
 }

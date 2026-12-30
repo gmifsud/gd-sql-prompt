@@ -54,4 +54,5 @@ public static class SyntaxDiagnosticIds
     public const string UnterminatedQuotedIdentifier = "SQLC0003";
     public const string UnexpectedCharacter = "SQLC0004";
     public const string ExpectedCloseParen = "SQLC0101";
+    public const string UnexpectedCloseParen = "SQLC0102";
 }

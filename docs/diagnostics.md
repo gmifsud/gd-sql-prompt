@@ -108,17 +108,21 @@ Reported without a connection, in the editor and by `sqlwc analyze`, always as e
 | `SQLC0001`–`0003` | A string, block comment or quoted name without an end |
 | `SQLC0004` | A character T-SQL does not know |
 | `SQLC0101` | A `(` without its `)` |
+| `SQLC0102` | A `)` without its `(` |
 
-Other mistakes, such as a missing keyword or a `)` too many, are left to the server.
+Other mistakes, such as a missing keyword, are left to the server.
 
-**A missing `)` is decided by counting, not by the parser.** The parser leaves a group early where unfinished text
+**Parentheses are decided by counting, not by the parser.** The parser leaves a group early where unfinished text
 probably goes on (`COUNT(` before `FROM`). Completion needs that guess, but it is also made in valid statements:
 `RETURN(WITH …)`, `WAITFOR (RECEIVE … FROM …)`, the predicates of event sessions. Balance is certain instead: no group
-in T-SQL contains a `;` or `GO`, so a `(` still open there, or at the end of the text, has no partner. The parser's own
-error stays inside the engine, where the formatter uses it to leave such statements alone.
+in T-SQL contains a `;` or `GO`, so a `(` still open there, or at the end of the text, has no partner, and neither
+has a `)` with nothing open before it. The parser's own error stays inside the engine, where the formatter uses it to
+leave a statement with a missing `)` alone.
 
 - **Which `(` is marked** follows bracket matching: a `)` closes the nearest. In `ISNULL((SELECT MAX(x FROM t), 0)` the
   mark is on the outermost group although `MAX(` is the culprit; no rule can know which was meant.
+  Likewise a missing `(` shows at the first `)` that finds nothing open, which can be further on than its partner.
+- **A stray `;` inside a group** gives two errors, one at each end of the group it cuts in two.
 - **While a string, quoted name or comment is open**, only that is reported: it turns code into text and text into code,
   so the parentheses prove nothing.
 
@@ -126,6 +130,7 @@ error stays inside the engine, where the formatter uses it to leave such stateme
 |---|---|
 | 1,251 published scripts that ScriptDom accepts | 0 reported. The parser's own errors would have marked 15 |
 | One `)` deleted from them, 5,538 times | Always reported, as one error, on the deleted one's `(` (64 %) or one around it |
-| Random texts | As many errors as groups left open |
-| Deliberate breakage of 7 guards | Each fails at least one test |
+| One `(` deleted, 3,867 times; one `)` inserted, 5,975 times | Always reported, as one error, at the place (65 % and 69 %; for a deleted `(`, its old partner) or after it |
+| Random texts | Exactly what is left when closed pairs are removed until there are none |
+| Deliberate breakage of 9 guards | Each fails at least one test |
 | Cost | 0.1 ms per script on average, on the shared syntax tree |

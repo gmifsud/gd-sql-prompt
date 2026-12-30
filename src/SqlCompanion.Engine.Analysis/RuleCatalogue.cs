@@ -29,6 +29,8 @@ public static class RuleCatalogue
             "T-SQL has no use for this character here. Text pasted from a document or a web page often brings typographic quotes and dashes with it."),
         new(SyntaxDiagnosticIds.ExpectedCloseParen, nameof(SyntaxDiagnosticIds.ExpectedCloseParen), "Missing closing parenthesis", DiagnosticSeverity.Error,
             "An opening parenthesis has no partner, so SQL Server rejects the batch. The ) that is missing may belong to a group inside this one: a ) always closes the nearest (."),
+        new(SyntaxDiagnosticIds.UnexpectedCloseParen, nameof(SyntaxDiagnosticIds.UnexpectedCloseParen), "Closing parenthesis too many", DiagnosticSeverity.Error,
+            "A closing parenthesis has no partner, so SQL Server rejects the batch. Either it is one too many, or the ( it belongs to is missing further up in the statement."),
         new(ResolutionDiagnosticIds.UnresolvedObject, nameof(ResolutionDiagnosticIds.UnresolvedObject), "Unknown table or view", DiagnosticSeverity.Warning,
             "The connected database has no object with this name, so the statement fails when it runs. Check the spelling, the schema and the database this window is connected to. An object created moments ago in another window can be missing here until the catalogue is refreshed."),
         new(ResolutionDiagnosticIds.UnresolvedColumn, nameof(ResolutionDiagnosticIds.UnresolvedColumn), "Unknown column", DiagnosticSeverity.Warning,

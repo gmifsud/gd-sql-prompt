@@ -29,6 +29,7 @@ public sealed class RuleCatalogueTests : IDisposable
     [InlineData("SELECT 1 /* a", "SQLC0002")]
     [InlineData("SELECT [a", "SQLC0003")]
     [InlineData("SELECT (a", "SQLC0101")]
+    [InlineData("SELECT a)", "SQLC0102")]
     [InlineData("SELECT ” FROM t", "SQLC0004")]
     [InlineData("DELETE FROM dbo.T;", "SQLC0301")]
     [InlineData("UPDATE dbo.T SET a = 1;", "SQLC0302")]
