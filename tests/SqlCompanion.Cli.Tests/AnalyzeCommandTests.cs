@@ -38,6 +38,16 @@ public sealed class AnalyzeCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task ConditionsThatNoIndexCanSearch_AreReported_WithoutAConnection()
+    {
+        Write("a.sql", "SELECT 1 FROM dbo.a WHERE YEAR(x) = 2026 AND y LIKE '%b';");
+        var (exit, output) = await RunAsync("analyze", ".");
+        Assert.Equal(0, exit);
+        Assert.Contains("a.sql(1,27): info SQLC0601: ", output, StringComparison.Ordinal);
+        Assert.Contains("a.sql(1,53): info SQLC0602: ", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task AProjectSuppressionWithoutAReason_StopsTheRun()
     {
         Write("sqlcompanion.json", """{ "suppressions": [ { "rule": "SQLC0301", "files": "*.sql" } ] }""");

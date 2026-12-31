@@ -247,7 +247,7 @@ public sealed class SqlServerCatalogueProvider : ICatalogueProvider
             CatalogueSnapshot Snapshot(CatalogueCompleteness completeness, ImmutableArray<DbObject> items, ImmutableArray<DbForeignKey> keys, ImmutableArray<string> notes) =>
                 new(connection, token, _time.GetUtcNow(), completeness, caseSensitive, defaultSchema, schemaList,
                     [.. items.OrderBy(o => o.Schema, StringComparer.Ordinal).ThenBy(o => o.Name, StringComparer.Ordinal)], keys, notes)
-                { Databases = databaseList };
+                { Databases = databaseList, Collation = collation };
         }
     }
 

@@ -51,5 +51,11 @@ public static class RuleCatalogue
             "Callers can pass a value, but the body ignores it: a filter they rely on may be missing. Before removing the parameter, check who passes it, because their calls would fail."),
         new(UnusedDeclarationDiagnosticIds.ValueNeverRead, nameof(UnusedDeclarationDiagnosticIds.ValueNeverRead), "Value that nothing reads", DiagnosticSeverity.Information,
             "The variable is assigned, but no statement in the batch reads it. Often a check is missing, such as the one of a procedure's return code; otherwise the assignment is work for nothing."),
+        new(PerformanceDiagnosticIds.CalculationOnColumn, nameof(PerformanceDiagnosticIds.CalculationOnColumn), "Calculation on a column in a condition", DiagnosticSeverity.Information,
+            "An index is sorted by the column, not by what is calculated from it, so SQL Server reads every row and calculates. With the column alone on its side of the comparison, an index on it can be searched. On a small table, or without such an index, it makes no difference."),
+        new(PerformanceDiagnosticIds.LeadingWildcard, nameof(PerformanceDiagnosticIds.LeadingWildcard), "Pattern that starts with a wildcard", DiagnosticSeverity.Information,
+            "An index is sorted from the first character, so a pattern that leaves it open matches anywhere in the index and every row is read. Give the beginning if it is known. To look for words in long text, a full-text index is made for that."),
+        new(PerformanceDiagnosticIds.ConvertedColumn, nameof(PerformanceDiagnosticIds.ConvertedColumn), "Column converted to another type", DiagnosticSeverity.Warning,
+            "The two sides have different types, and SQL Server converts the column rather than the value. That happens in every row, so an index on the column cannot be searched. Give the value the type of the column."),
     ];
 }

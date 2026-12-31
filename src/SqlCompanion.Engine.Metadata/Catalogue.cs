@@ -147,6 +147,9 @@ public sealed class CatalogueSnapshot
     /// <summary>From the database collation (<c>_CS</c> or binary): identifiers compare case-sensitively.</summary>
     public bool IsCaseSensitive { get; }
 
+    /// <summary>The database's collation, e.g. <c>Latin1_General_100_CI_AS</c>; null when it is not known.</summary>
+    public string? Collation { get; init; }
+
     /// <summary>The login's default schema, searched first for one-part names.</summary>
     public string? DefaultSchema { get; }
 
@@ -190,6 +193,7 @@ public sealed class CatalogueSnapshot
         LoadedAt = unverified.LoadedAt;
         Completeness = unverified.Completeness;
         IsCaseSensitive = unverified.IsCaseSensitive;
+        Collation = unverified.Collation;
         DefaultSchema = unverified.DefaultSchema;
         Schemas = unverified.Schemas;
         Databases = unverified.Databases;

@@ -22,7 +22,7 @@ namespace SqlCompanion.Metadata.Sqlite;
 public sealed class SqliteCatalogueStore : ICatalogueStore
 {
     /// <summary>Payload format; bump on any change to <see cref="StoredCatalogue"/> or its types.</summary>
-    internal const int Format = 2;
+    internal const int Format = 3;
 
     private const int SchemaVersion = 2;
     private const int SqliteCorrupt = 11;
@@ -179,6 +179,7 @@ public sealed class SqliteCatalogueStore : ICatalogueStore
             isVerified: false)
         {
             Databases = stored.Databases.IsDefault ? [] : stored.Databases, // absent in stores written before 0.19.0
+            Collation = stored.Collation,
         };
     }
 
@@ -186,7 +187,7 @@ public sealed class SqliteCatalogueStore : ICatalogueStore
     {
         var payload = Encode(new StoredCatalogue(
             snapshot.StalenessToken, snapshot.LoadedAt, snapshot.IsCaseSensitive, snapshot.DefaultSchema,
-            snapshot.Schemas, snapshot.Objects, snapshot.ForeignKeys, snapshot.Warnings, snapshot.Databases));
+            snapshot.Schemas, snapshot.Objects, snapshot.ForeignKeys, snapshot.Warnings, snapshot.Databases, snapshot.Collation));
 
         using var connection = Connect();
         using var transaction = connection.BeginTransaction();
@@ -380,7 +381,8 @@ internal sealed record StoredCatalogue(
     ImmutableArray<DbObject> Objects,
     ImmutableArray<DbForeignKey> ForeignKeys,
     ImmutableArray<string> Warnings,
-    ImmutableArray<string> Databases = default);
+    ImmutableArray<string> Databases = default,
+    string? Collation = null);
 
 [JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault, UseStringEnumConverter = true)]
 [JsonSerializable(typeof(StoredCatalogue))]

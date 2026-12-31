@@ -29,7 +29,10 @@ public sealed class RuleConfiguration
         SuppressionDiagnosticIds.InvalidSuppression,
         UnusedDeclarationDiagnosticIds.UnusedVariable,
         UnusedDeclarationDiagnosticIds.UnusedParameter,
-        UnusedDeclarationDiagnosticIds.ValueNeverRead);
+        UnusedDeclarationDiagnosticIds.ValueNeverRead,
+        PerformanceDiagnosticIds.CalculationOnColumn,
+        PerformanceDiagnosticIds.LeadingWildcard,
+        PerformanceDiagnosticIds.ConvertedColumn);
 
     private static readonly JsonDocumentOptions JsonOptions = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
 

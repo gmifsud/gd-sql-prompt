@@ -201,6 +201,17 @@ public sealed class CatalogueTests : IAsyncDisposable
         Assert.Empty(await _published.NextAsync(Ct));
     }
 
+    /// <summary>ANA-006: what the types of the columns tell arrives with the connection.</summary>
+    [Fact]
+    public async Task PerformanceDiagnostics_UseTheTypesOfTheConnectedDatabase()
+    {
+        await OpenAsync("SELECT 1 FROM dbo.Customer AS c WHERE c.Name = 5;");
+        Assert.Empty(await _published.NextAsync(Ct));
+
+        await SetConnectionAsync("windows");
+        Assert.Equal(["SQLC0603"], await _published.NextWithAsync("SQLC0603", Ct));
+    }
+
     /// <summary>FMT-002: the settings file reaches the formatter, and identifiers take the connected database's spelling.</summary>
     [Fact]
     public async Task Formatting_FollowsTheSettingsFile_AndSpellsNamesAsTheDatabaseDoes()

@@ -96,7 +96,7 @@ public sealed class ResolutionDiagnosticService(ICatalogueSource catalogues) : I
         return ValueTask.FromResult(walker.Found.ToImmutable());
     }
 
-    private static bool ContainsUse(SyntaxTree tree) =>
+    internal static bool ContainsUse(SyntaxTree tree) =>
         tree.Root.DescendantNodes().Any(n => n.Kind == SyntaxKind.SimpleStatement && n.FirstToken.Text.Equals("USE", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>

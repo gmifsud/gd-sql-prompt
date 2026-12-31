@@ -17,7 +17,7 @@ public sealed class RuleConfigurationTests : IDisposable
     [Fact]
     public void EveryRuleOfAConfigurableServiceIsListed()
     {
-        var ids = new[] { typeof(ResolutionDiagnosticIds), typeof(QueryRiskDiagnosticIds), typeof(SuppressionDiagnosticIds), typeof(UnusedDeclarationDiagnosticIds) }
+        var ids = new[] { typeof(ResolutionDiagnosticIds), typeof(QueryRiskDiagnosticIds), typeof(SuppressionDiagnosticIds), typeof(UnusedDeclarationDiagnosticIds), typeof(PerformanceDiagnosticIds) }
             .SelectMany(t => t.GetFields().Select(f => (string)f.GetRawConstantValue()!));
         Assert.Equal(ids.Order(StringComparer.Ordinal), RuleConfiguration.ConfigurableRules.Order(StringComparer.Ordinal));
     }

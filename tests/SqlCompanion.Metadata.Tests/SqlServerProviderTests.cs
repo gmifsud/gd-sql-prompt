@@ -93,6 +93,7 @@ public sealed class SqlServerProviderTests : IAsyncLifetime
         var catalogue = snapshots[1];
         Assert.Empty(catalogue.Warnings);
         Assert.False(catalogue.IsCaseSensitive);
+        Assert.Contains("_CI_AS", catalogue.Collation, StringComparison.Ordinal);
         Assert.Equal("dbo", catalogue.DefaultSchema);
         Assert.Contains("sales", catalogue.Schemas);
         Assert.Equal(

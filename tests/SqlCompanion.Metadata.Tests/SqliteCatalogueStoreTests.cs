@@ -32,6 +32,7 @@ public sealed class SqliteCatalogueStoreTests : IDisposable
         Assert.Equal((saved.StalenessToken, saved.LoadedAt, saved.IsCaseSensitive, saved.DefaultSchema), (loaded.StalenessToken, loaded.LoadedAt, loaded.IsCaseSensitive, loaded.DefaultSchema));
         Assert.Equal(saved.Schemas, loaded.Schemas);
         Assert.Equal(saved.Databases, loaded.Databases);
+        Assert.Equal("Latin1_General_100_CI_AS", loaded.Collation);
         Assert.Equal(saved.Warnings, loaded.Warnings);
         Assert.Equal(saved.Objects.Length, loaded.Objects.Length);
         foreach (var (expected, actual) in saved.Objects.Zip(loaded.Objects))
@@ -122,6 +123,12 @@ public sealed class SqliteCatalogueStoreTests : IDisposable
 
         Assert.Null(await store.LoadAsync(Key, Ct));
     }
+
+    /// <summary>An entry without a new field would be served until the schema changes, which may be never.</summary>
+    [Fact]
+    public void AChangedPayload_NeedsANewFormat() => Assert.Equal(
+        "3: Collation, Databases, DefaultSchema, ForeignKeys, IsCaseSensitive, LoadedAt, Objects, Schemas, StalenessToken, Warnings",
+        $"{SqliteCatalogueStore.Format}: {string.Join(", ", typeof(StoredCatalogue).GetProperties().Select(p => p.Name).Order(StringComparer.Ordinal))}");
 
     [Fact]
     public async Task UnreadablePayload_IsDropped_NotThrown()
@@ -241,6 +248,7 @@ public sealed class SqliteCatalogueStoreTests : IDisposable
             ["permissions: sys.sql_modules"])
         {
             Databases = ["master", "Shop", "Warehouse"],
+            Collation = "Latin1_General_100_CI_AS",
         };
 
     private SqliteCatalogueStore Store() => new(StorePath, _log.Enqueue);

@@ -15,7 +15,7 @@ host (LSP / SSMS) ──► CatalogueCache ── EnsureFreshAsync / RefreshAsyn
 
 | Piece | Responsibility |
 |---|---|
-| `CatalogueSnapshot` | Immutable: schemas, objects (tables, views, procedures, scalar and table-valued functions, synonyms, table types), columns with display types, parameters, return types, foreign keys, warnings. Lookup by `(schema, name)`, by name, by id, and SQL Server's one-part rule (default schema, then `dbo`), case-sensitive only under a `_CS` / binary collation |
+| `CatalogueSnapshot` | Immutable: schemas, objects (tables, views, procedures, scalar and table-valued functions, synonyms, table types), columns with display types, parameters, return types, foreign keys, warnings. Lookup by `(schema, name)`, by name, by id, and SQL Server's one-part rule (default schema, then `dbo`), case-sensitive only under a `_CS` / binary collation. The name of the database's collation, for [performance rules](performance-rules.md) |
 | `ICatalogueProvider` | `LoadAsync` yields an objects-only snapshot, then the complete one; `GetStalenessTokenAsync` is the cheap probe |
 | `SqlServerCatalogueProvider` | One connection per load, one round trip per catalogue section. Credentials are supplied by the host (`open` delegate; S5) |
 | `CatalogueCache` | Per `(server, database)`: single-flight loads, throttled probes, atomic replacement, failure isolation |
@@ -42,7 +42,7 @@ host (LSP / SSMS) ──► CatalogueCache ── EnsureFreshAsync / RefreshAsyn
 
 | Decision | Choice | Why |
 |---|---|---|
-| Shape | One row per `(server, database, login)` (schema 2; an older schema is replaced): format number (2 since the database list; an older format is a miss and reloads), staleness token, times, and the snapshot as Brotli-compressed JSON | A save replaces one row atomically; a format change is a miss, never a misread. A normalised schema buys SQL queries over metadata, which nothing needs yet |
+| Shape | One row per `(server, database, login)` (schema 2; an older schema is replaced): format number (3 since the collation; an older format is a miss and reloads), staleness token, times, and the snapshot as Brotli-compressed JSON | A save replaces one row atomically; a format change is a miss, never a misread. A normalised schema buys SQL queries over metadata, which nothing needs yet |
 | Sharing | WAL mode, 10 s busy timeout | One engine process per SSMS instance, one file |
 | Trust | A stored snapshot is **unverified** (`CatalogueSnapshot.IsVerified`) until the server's staleness token matches it; then it is promoted without a reload | Completion uses it at once, marked stale (CMP-014); ANA-002 ignores it, so a table created since the last session is never reported missing |
 | Offline | An unreachable server leaves the stored snapshot serving, unverified; `sqlwc/catalogueStatus` reports `stored` | Disconnected assistance with stale context marked (CMP-014) |

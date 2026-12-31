@@ -48,26 +48,20 @@ public sealed partial class UnusedDeclarationDiagnosticService : IDiagnosticServ
 
     private static void Check(SyntaxNode batch, ImmutableArray<SyntaxToken> tokens, ImmutableArray<Diagnostic>.Builder found)
     {
-        var declarations = new List<Declaration>();
+        var declarations = Declaration.In(batch);
         var notReads = new HashSet<SyntaxToken>(ReferenceEqualityComparer.Instance); // declarations, assignments, names of arguments
         var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var node in batch.DescendantNodes())
         {
             switch (node.Kind)
             {
-                case SyntaxKind.DeclareStatement when Child(node, SyntaxKind.Expression) is { } list:
-                    AddVariables(list, declarations);
-                    break;
-                case SyntaxKind.CreateModuleStatement:
-                    AddParameters(node, declarations);
-                    break;
                 case SyntaxKind.SetStatement when Child(node, SyntaxKind.Expression) is { } assignment:
                     AddAssignment(assignment.Children, 0);
                     break;
                 case SyntaxKind.SetClause or SyntaxKind.SelectClause when Child(node, SyntaxKind.Expression) is { } list:
                     for (var i = 0; i < list.Children.Length; i++)
                     {
-                        if (StartsItem(list.Children, i))
+                        if (Declaration.StartsItem(list.Children, i))
                         {
                             AddAssignment(list.Children, i);
                         }
@@ -107,7 +101,7 @@ public sealed partial class UnusedDeclarationDiagnosticService : IDiagnosticServ
             }
         }
 
-        foreach (var (name, isParameter, isOutput) in declarations.Where(d => !read.Contains(d.Name.Text)))
+        foreach (var (name, _, isParameter, isOutput) in declarations.Where(d => !read.Contains(d.Name.Text)))
         {
             var isWritten = written.Contains(name.Text);
             if (isWritten && isOutput)
@@ -151,62 +145,6 @@ public sealed partial class UnusedDeclarationDiagnosticService : IDiagnosticServ
         }
     }
 
-    /// <summary><c>DECLARE @a int = 1, @t TABLE (…)</c>. A name without a type is still being written.</summary>
-    private static void AddVariables(SyntaxNode list, List<Declaration> declarations)
-    {
-        var children = list.Children;
-        for (var i = 0; i + 1 < children.Length; i++)
-        {
-            if (StartsItem(children, i) && children[i] is SyntaxToken { Kind: SyntaxKind.VariableToken } name && children[i + 1] is not SyntaxToken { Kind: SyntaxKind.CommaToken } && !IsPlaceholder(children, i))
-            {
-                declarations.Add(new Declaration(name, IsParameter: false, IsOutput: false));
-            }
-        }
-    }
-
-    /// <summary>
-    /// The parameters in a header, with or without parentheses. None while there is no body, or when it is elsewhere
-    /// (<c>AS EXTERNAL NAME</c>). A function always has the parentheses, so the <c>@t</c> of <c>RETURNS @t TABLE (…)</c>,
-    /// which <c>RETURN</c> reads, is not among them.
-    /// </summary>
-    private static void AddParameters(SyntaxNode module, List<Declaration> declarations)
-    {
-        if (module.ChildNodes().ElementAtOrDefault(1) is not { } body || IsWord(body.FirstToken, "EXTERNAL"))
-        {
-            return;
-        }
-
-        var header = module.ChildNodes().First();
-        var elements = header.Children.FirstOrDefault(c => c is SyntaxNode or SyntaxToken { Kind: SyntaxKind.VariableToken }) is SyntaxNode { Kind: SyntaxKind.ParenthesizedExpression } list
-            ? list.Children
-            : header.Children;
-        for (var i = 0; i < elements.Length; i++)
-        {
-            if (elements[i] is not SyntaxToken { Kind: SyntaxKind.VariableToken } name
-                || (i > 0 && elements[i - 1] is SyntaxToken { Kind: SyntaxKind.EqualsToken }) // @server sysname = @@SERVERNAME
-                || IsPlaceholder(elements, i))
-            {
-                continue;
-            }
-
-            var isOutput = false;
-            for (var j = i + 1; j < elements.Length && elements[j] is not SyntaxToken { Kind: SyntaxKind.CommaToken }; j++)
-            {
-                isOutput |= IsWord(elements[j] as SyntaxToken, "OUTPUT") || IsWord(elements[j] as SyntaxToken, "OUT");
-            }
-
-            declarations.Add(new Declaration(name, IsParameter: true, isOutput));
-        }
-    }
-
-    private static bool StartsItem(ImmutableArray<SyntaxElement> children, int index) =>
-        index == 0 || children[index - 1] is SyntaxToken { Kind: SyntaxKind.CommaToken };
-
-    /// <summary><c>&lt;@param1, sysname, @p1&gt;</c> in a template of SSMS that nobody has filled in yet.</summary>
-    private static bool IsPlaceholder(ImmutableArray<SyntaxElement> children, int index) =>
-        (index > 0 && children[index - 1] is SyntaxToken { Kind: SyntaxKind.LessThanToken })
-        || (index + 1 < children.Length && children[index + 1] is SyntaxToken { Kind: SyntaxKind.GreaterThanToken });
-
     private static bool IsAssignment(SyntaxKind kind) =>
         kind is SyntaxKind.EqualsToken or SyntaxKind.PlusEqualsToken or SyntaxKind.MinusEqualsToken or SyntaxKind.AsteriskEqualsToken
             or SyntaxKind.SlashEqualsToken or SyntaxKind.PercentEqualsToken or SyntaxKind.AmpersandEqualsToken or SyntaxKind.BarEqualsToken
@@ -220,6 +158,4 @@ public sealed partial class UnusedDeclarationDiagnosticService : IDiagnosticServ
     /// <summary>XML methods take a literal, in which <c>sql:variable("@x")</c> is a use of <c>@x</c>.</summary>
     [GeneratedRegex("""sql:variable\s*\(\s*["']+\s*(@[\w@#$]+)""", RegexOptions.CultureInvariant)]
     private static partial Regex XQueryVariable();
-
-    private sealed record Declaration(SyntaxToken Name, bool IsParameter, bool IsOutput);
 }
