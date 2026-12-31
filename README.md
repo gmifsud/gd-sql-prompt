@@ -21,7 +21,7 @@ A T-SQL developer productivity platform — schema-aware completion, formatting,
 | Analysis | Syntax, unresolved names, query risk, unused variables and parameters ([design](docs/unused-declarations.md)), conditions that no index can search ([design](docs/performance-rules.md)); severities per project and personal ([rules](docs/query-risk.md)); panel in SSMS ([design](docs/analysis-panel.md)); SARIF for CI ([design](docs/sarif.md)); suppressions with a reason ([design](docs/suppressions.md)); quick fixes ([design](docs/quick-fixes.md)) |
 | Completion | Keywords, variables, and — with a connection — schemas, tables, views, routines and in-scope columns ([metadata](docs/metadata.md)) |
 | Metadata | SQL Server provider + connection-scoped catalogue cache; integration-tested on SQL Server 2025 ([design](docs/metadata.md)) |
-| Spike S1 (SSMS) | **Complete** — clean on SSMS 22; first surface is the SSMS adapter, SSMS 22+ ([evidence](docs/spikes/S1-ssms-host.md), [ADR-0005](docs/adr/0005-first-product-surface.md)) |
+| Spike S1 (SSMS) | **Complete** — clean on SSMS 22; first surface is the SSMS adapter, SSMS 22+; 0.26.0 – 0.33.0 await one [combined check](docs/ssms-check/README.md) ([evidence](docs/spikes/S1-ssms-host.md), [ADR-0005](docs/adr/0005-first-product-surface.md)) |
 | Spike S2 (parser) | Complete — target met |
 | Spike S3 (metadata) | Answered and confirmed on Windows: composite staleness token, spec-scale load 1.1 s cold ([report](docs/spikes/S3-metadata.md)); remote run pending |
 | Spike S4 (standalone UI) | Deferred to Phase 4 (ADR-0005) |
